@@ -1099,7 +1099,7 @@ R.folha = () => {
   <div class="grid2">
     <div class="panel"><h2>Resumo</h2>
       ${ln('Valor bruto do laticínio',brl(f.bruto))}
-      ${f.descontos.map(d=>ln(`${esc(d.desc||'Desconto')}${d.recebidoEm?` <span class="muted">(adiantado em ${brCurto(d.recebidoEm)})</span>`:''}`,'−'+brl(d.valor),'neg')).join('')}
+      ${f.descontos.map(d=>ln(`${esc(d.desc||'Desconto')}${d.recebidoEm&&ehAdiant(d)?` <span class="muted">(adiantado em ${brCurto(d.recebidoEm)})</span>`:''}`,'−'+brl(d.valor),'neg')).join('')}
       ${ln('<b>Recebido do laticínio</b>','<b>'+brl(f.recebido)+'</b>')}
       ${f.parceiros.map(x=>ln(`Repasse ${esc(parc(x.parceiroId).nome)} <span class="muted">(${inteiro(x.litros)} L × ${brl(x.preco)})</span>`,'−'+brl(x.valor),'neg')).join('')}
       <div class="ln tot"><span>Líquido do seu pai</span><span class="money">${brl(f.liquidoPai)}</span></div>
@@ -1145,7 +1145,7 @@ function formFolha(){
       if(FOLHA.descontos.some(d=>!String(d.desc).trim()&&num(d.valor))){ toast('Escreva a descrição de cada desconto.',true); return false; }
       try{ FOLHA.anexos=await salvarAnexos('folha'); }catch(e){ return false; }
       FOLHA.parceiros=FOLHA.parceiros.filter(x=>num(x.litros)>0).map(x=>({parceiroId:x.parceiroId, litros:num(x.litros), preco:num(x.preco), dataPagamento:x.dataPagamento||''}));
-      FOLHA.descontos=FOLHA.descontos.filter(d=>String(d.desc).trim()||num(d.valor)).map(d=>({id:d.id||uid(), desc:String(d.desc).trim(), valor:num(d.valor), fixo:!!d.fixo, recebidoEm:d.recebidoEm||''}));
+      FOLHA.descontos=FOLHA.descontos.filter(d=>String(d.desc).trim()||num(d.valor)).map(d=>({id:d.id||uid(), desc:String(d.desc).trim(), valor:num(d.valor), fixo:!!d.fixo, adiant:ehAdiant(d), recebidoEm:ehAdiant(d)?(d.recebidoEm||''):''}));
       cad.folhas[ym]={...FOLHA, litros:num(FOLHA.litros), preco:num(FOLHA.preco), bruto:num(FOLHA.bruto)};
       FOLHA.parceiros.forEach(x=>{ const p=cad.parceiros.find(y=>y.id===x.parceiroId); if(p&&x.preco) p.preco=x.preco; });
       salvar(); toast('Folha de '+mesNome(ym)+' salva');
@@ -1161,13 +1161,14 @@ function desenharFolha(){
     <td><input class="inp" type="date" style="width:145px" value="${esc(x.dataPagamento||'')}" oninput="FOLHA.parceiros[${i}].dataPagamento=this.value" title="Vazio = mesmo dia do recebimento"></td>
     <td class="n money" id="fpv${i}">${brl(num(x.litros)*num(x.preco))}</td></tr>`).join('')}</tbody></table></div><div class="ajuda">“Pagar em” vazio = mesmo dia do recebimento do laticínio. Parceiro sem litros não entra na folha.</div>`:`<div class="ajuda">Nenhum parceiro ativo cadastrado. Cadastre em <button type="button" class="link" onclick="fecharModal();ir('cadastros')">Parceiros e sêmen</button> e depois volte aqui.</div>`;
   D.innerHTML=FOLHA.descontos.map((d,i)=>`<div class="benrow" style="grid-template-columns:1.6fr 1fr 1.2fr auto 32px">
-    <label><span>Descrição</span><input class="inp" list="sugDescFolha" value="${esc(d.desc||'')}" oninput="FOLHA.descontos[${i}].desc=this.value"></label>
+    <label><span>Descrição</span><input class="inp" list="sugDescFolha" value="${esc(d.desc||'')}" oninput="FOLHA.descontos[${i}].desc=this.value;atuAdi(${i})"></label>
     <label><span>Valor (R$)</span><input class="inp num" inputmode="decimal" value="${fmtInp(d.valor)}" oninput="FOLHA.descontos[${i}].valor=this.value;previaFolha()"></label>
-    <label><span>Adiantamento recebido em</span><input class="inp" type="date" value="${esc(d.recebidoEm||'')}" oninput="FOLHA.descontos[${i}].recebidoEm=this.value" title="Só para adiantamento: entra no caixa nesse dia"></label>
-    <label style="align-self:center;display:flex;gap:6px;align-items:center;font-size:12px;margin-top:16px"><input type="checkbox" ${d.fixo?'checked':''} onchange="FOLHA.descontos[${i}].fixo=this.checked"> todo mês</label>
+    <div><span style="display:block;font-size:12px;font-weight:600;margin-bottom:4px">Foi adiantamento em dinheiro?</span><label style="display:flex;gap:6px;align-items:center;font-size:13px;min-height:24px"><input type="checkbox" class="cAdi" id="cAdi${i}" ${ehAdiant(d)?'checked':''} onchange="FOLHA.descontos[${i}].adiant=this.checked;atuAdi(${i})"> sim, recebi antes</label><label id="dAdi${i}" style="margin-top:4px;${ehAdiant(d)?'':'display:none'}"><span style="font-size:12px">Recebido em</span><input class="inp" type="date" value="${esc(d.recebidoEm||'')}" oninput="FOLHA.descontos[${i}].recebidoEm=this.value" title="Entra no caixa nesse dia"></label></div>
+    <label style="align-self:center;display:flex;gap:6px;align-items:center;font-size:12px;margin-top:16px"><input type="checkbox" class="cFixo" ${d.fixo?'checked':''} onchange="FOLHA.descontos[${i}].fixo=this.checked"> todo mês</label>
     <button type="button" class="icon-btn" title="Remover" onclick="FOLHA.descontos.splice(${i},1);desenharFolha()">${I.lixo}</button></div>`).join('')||'<div class="muted" style="font-size:13px">Nenhum desconto.</div>';
   previaFolha();
 }
+function atuAdi(i){ const d=FOLHA.descontos[i], c=$('cAdi'+i), dt=$('dAdi'+i); if(!d||!c||!dt) return; c.checked=ehAdiant(d); dt.style.display=c.checked?'':'none'; }
 function calcBrutoFolha(){ const f=$('mform'); if(!f) return; if(!f.bruto.dataset.mexeu){ const v=num(f.litros.value)*num(f.preco.value); f.bruto.value=v?fmtInp(r2(v)):''; } previaFolha(); }
 function lerFolhaDoForm(){ const f=$('mform'); FOLHA.litros=f.litros.value; FOLHA.preco=f.preco.value; FOLHA.bruto=f.bruto.value; FOLHA.dataRecebimento=f.receb.value; FOLHA.obs=f.obs.value.trim(); }
 function previaFolha(){
@@ -1184,6 +1185,8 @@ function pdfBase(titulo){
   doc.setFontSize(10); doc.text(tira(titulo),MR,15,{align:'right'});
   return {doc, ML, MR, PW};
 }
+/* Só desconto que foi adiantamento em dinheiro entra no caixa como entrada. Folhas antigas (sem a marca) valem pelo nome "adiantamento". */
+const ehAdiant = d => d.adiant===true || (d.adiant===undefined && /adiant/i.test(tira(d.desc||'')));
 const tira = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g,'');
 const realPdf = v => 'R$ '+(Number(v)||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 function pdfParceiro(pid){
@@ -1288,7 +1291,7 @@ function caixaAutoTodos(ym){
       out.push({id:key, auto:'leite', ref, tipo:'entrada', data:f.dataRecebimento, desc:`Leite ${refTxt(ref)} (folha: bruto − descontos)`, valor:f.recebido, pago:p(key,f.dataRecebimento<=hoje())}); }
     f.parceiros.forEach(x=>{ const d=x.dataPagamento||f.dataRecebimento; if(!d||!noMes(d,ym)||!(x.valor>0)) return; const key='rep:'+ref+':'+x.parceiroId;
       out.push({id:key, auto:'repasse', ref, parceiroId:x.parceiroId, tipo:'saida', data:d, desc:`Repasse ${parc(x.parceiroId).nome} (${refTxt(ref)} · ${inteiro(x.litros)} L)`, valor:x.valor, pago:p(key,false)}); });
-    f.descontos.forEach(dd=>{ if(!dd.recebidoEm||!noMes(dd.recebidoEm,ym)||!(num(dd.valor)>0)) return; const key='adi:'+ref+':'+dd.id;
+    f.descontos.forEach(dd=>{ if(!ehAdiant(dd)||!dd.recebidoEm||!noMes(dd.recebidoEm,ym)||!(num(dd.valor)>0)) return; const key='adi:'+ref+':'+dd.id;
       out.push({id:key, auto:'adiantamento', ref, tipo:'entrada', data:dd.recebidoEm, desc:`${dd.desc||'Adiantamento'} (desconta na folha de ${refTxt(ref)})`, valor:num(dd.valor), pago:p(key,dd.recebidoEm<=hoje())}); });
   });
   tratamentos.filter(t=>t.caixa!==false&&num(t.valor)>0&&noMes(t.data,ym)).forEach(t=>{ const key='rem:'+t.id;
