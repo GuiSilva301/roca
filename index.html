@@ -1117,6 +1117,9 @@ function formFolha(){
     litros:'', preco:'', bruto:'', dataRecebimento:'', obs:'',
     parceiros:cad.parceiros.filter(p=>p.ativo!==false).map(p=>{ const pa=ant&&(ant.parceiros||[]).find(x=>x.parceiroId===p.id); return {parceiroId:p.id, litros:'', preco:pa?pa.preco:p.preco, dataPagamento:''}; }),
     descontos:ant?(ant.descontos||[]).filter(d=>d.fixo).map(d=>({id:uid(), desc:d.desc, valor:d.valor, fixo:true})):[] };
+  // Folha já salva só guarda quem teve litros: traz de volta os parceiros ativos que faltam (sem litros) para dar para preencher.
+  base.parceiros=base.parceiros||[];
+  cad.parceiros.filter(p=>p.ativo!==false&&!base.parceiros.some(x=>x.parceiroId===p.id)).forEach(p=>{ const pa=ant&&(ant.parceiros||[]).find(x=>x.parceiroId===p.id); base.parceiros.push({parceiroId:p.id, litros:'', preco:pa?pa.preco:p.preco, dataPagamento:''}); });
   FOLHA=base;
   abrirModal({titulo:`Folha do leite · ${mesNome(ym)}`, larg:'820px',
     desc:'Copie os números da folha do laticínio. Os repasses são calculados: litros do parceiro × preço que vocês decidiram.',
@@ -1129,7 +1132,6 @@ function formFolha(){
     </div>
     <div class="bloco-t" style="margin-top:18px">Parceiros que entregam no nome do seu pai</div>
     <div id="fParc"></div>
-    ${cad.parceiros.length?'':`<div class="ajuda">Nenhum parceiro cadastrado. Cadastre em <button type="button" class="link" onclick="fecharModal();ir('cadastros')">Parceiros e sêmen</button>.</div>`}
     <div class="bloco-t" style="margin-top:18px">Descontos que vêm na folha</div>
     <div id="fDesc"></div>
     <button type="button" class="btn sm sec" style="margin-top:8px" onclick="FOLHA.descontos.push({id:uid(),desc:'',valor:'',fixo:false});desenharFolha()">${I.lancar}Adicionar desconto</button>
@@ -1157,7 +1159,7 @@ function desenharFolha(){
     <td><input class="inp num" inputmode="decimal" style="width:90px" value="${fmtLitros(x.litros)}" oninput="FOLHA.parceiros[${i}].litros=this.value;previaFolha()"></td>
     <td><input class="inp num" inputmode="decimal" style="width:100px" value="${fmtPreco(x.preco)}" oninput="FOLHA.parceiros[${i}].preco=this.value;previaFolha()"></td>
     <td><input class="inp" type="date" style="width:145px" value="${esc(x.dataPagamento||'')}" oninput="FOLHA.parceiros[${i}].dataPagamento=this.value" title="Vazio = mesmo dia do recebimento"></td>
-    <td class="n money" id="fpv${i}">${brl(num(x.litros)*num(x.preco))}</td></tr>`).join('')}</tbody></table></div><div class="ajuda">“Pagar em” vazio = mesmo dia do recebimento do laticínio. Parceiro sem litros não entra na folha.</div>`:'';
+    <td class="n money" id="fpv${i}">${brl(num(x.litros)*num(x.preco))}</td></tr>`).join('')}</tbody></table></div><div class="ajuda">“Pagar em” vazio = mesmo dia do recebimento do laticínio. Parceiro sem litros não entra na folha.</div>`:`<div class="ajuda">Nenhum parceiro ativo cadastrado. Cadastre em <button type="button" class="link" onclick="fecharModal();ir('cadastros')">Parceiros e sêmen</button> e depois volte aqui.</div>`;
   D.innerHTML=FOLHA.descontos.map((d,i)=>`<div class="benrow" style="grid-template-columns:1.6fr 1fr 1.2fr auto 32px">
     <label><span>Descrição</span><input class="inp" list="sugDescFolha" value="${esc(d.desc||'')}" oninput="FOLHA.descontos[${i}].desc=this.value"></label>
     <label><span>Valor (R$)</span><input class="inp num" inputmode="decimal" value="${fmtInp(d.valor)}" oninput="FOLHA.descontos[${i}].valor=this.value;previaFolha()"></label>
