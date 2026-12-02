@@ -197,12 +197,21 @@ td.act{text-align:right;white-space:nowrap}
 #tabbar{display:none}
 #offbar{display:none;position:sticky;top:0;z-index:40;margin-left:var(--side);padding:10px 16px;background:var(--amberbg);color:#5d3d09;font-size:14px;font-weight:600;line-height:1.4;border-bottom:1px solid #ecd9b0}
 #offbar.on{display:block}
+#travabar{display:none;position:sticky;top:0;z-index:41;margin-left:var(--side);padding:10px 16px;background:var(--winebg);color:#6d1d27;font-size:14px;font-weight:600;line-height:1.4;border-bottom:1px solid #e8c4c9}
+#travabar.on{display:block}
+#travabar a{color:inherit}
+body.resgate #nav,body.resgate #tabbar{display:none}
+.rg-item{border:1px solid var(--line);border-radius:var(--r-m);padding:12px 14px;margin-top:10px}
+.rg-item b{display:block}
+.rg-item .sub{margin:2px 0 8px}
+.rg-item .tools .btn{flex:1 1 140px}
 #offbar.env{background:var(--accbg);color:#123c52;border-color:#cfe3d2}
 #mais{display:none}
 @media (max-width:900px){
   #side{display:none}
   main{margin-left:0;padding:20px 16px 110px}
   #offbar{margin-left:0;padding-top:calc(10px + env(safe-area-inset-top))}
+  #travabar{margin-left:0;padding-top:calc(10px + env(safe-area-inset-top))}
   .head h1{font-size:22px}
   .faixa{grid-template-columns:1fr 1fr}
   .faixa>div:nth-child(3){border-left:0}
@@ -240,7 +249,7 @@ td.act{text-align:right;white-space:nowrap}
   #modal .box{padding:18px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-@media print{#side,#tabbar,#offbar,.tools,.btn{display:none!important}main{margin:0;padding:0}}
+@media print{#side,#tabbar,#offbar,#travabar,.tools,.btn{display:none!important}main{margin:0;padding:0}}
 .brinco{display:inline-block;font-size:11px;font-weight:700;background:#F4D35E;color:#3b3000;border-radius:4px;padding:0 5px;margin-left:4px;vertical-align:middle;letter-spacing:.03em}
 .brinco.grande{font-size:15px;padding:1px 8px}
 .fotoanimal{max-width:100%;max-height:320px;border-radius:var(--r-m);display:block;margin:auto}
@@ -283,6 +292,7 @@ td.act{text-align:right;white-space:nowrap}
     <div class="conta"><div id="contaEmail"></div><div id="sync">Tudo salvo</div><button onclick="sair()">Sair</button></div>
   </aside>
   <div id="offbar" role="status"></div>
+  <div id="travabar" role="alert"></div>
   <main id="main"></main>
   <nav id="tabbar"></nav>
   <div id="mais" onclick="if(event.target.id==='mais')fecharMais()"><div class="sheet" id="maisSheet"></div></div>
@@ -323,6 +333,7 @@ let cad = { parceiros:[], semens:[], folhas:{}, caixa:{saldos:{}, lancs:[]}, con
 let animais=[], eventos=[], tratamentos=[], pesagens=[];
 let db=null, auth=null, cadRef=null, unsubs=[];
 let salvando=null, pendente=false;
+let SEM_DADOS=false, CARREGOU=false;   // SEM_DADOS: trava contra gravar dados vazios por cima dos verdadeiros
 
 /* ============================ UTILIDADES ============================ */
 const $ = id => document.getElementById(id);
@@ -366,7 +377,8 @@ const fmtPreco = v => (v===''||v==null||num(v)===0) ? '' : num(v).toLocaleString
 const fmtLitros = v => (v===''||v==null||num(v)===0) ? '' : num(v).toLocaleString('pt-BR',{maximumFractionDigits:1});
 const noMes = (d,ym) => String(d||'').startsWith(ym);
 const refTxtCurto = ym => `${MESES[+ym.slice(5)-1].slice(0,3)}/${ym.slice(2,4)}`;
-function toast(msg, erro){ const t=$('toast'); t.textContent=msg; t.className='on'+(erro?' err':''); clearTimeout(toast.h); toast.h=setTimeout(()=>t.className='',3000); }
+function toast(msg, erro){ if(SEM_DADOS && !erro){ msg=TXT_TRAVA; erro=true; }  // com a trava, nada de "salvo"
+  const t=$('toast'); t.textContent=msg; t.className='on'+(erro?' err':''); clearTimeout(toast.h); toast.h=setTimeout(()=>t.className='',3000); }
 function cfg(){ const c=cad.config||{}; return {gestacao:int(c.gestacao)||283, secagem:int(c.secagem)||60, diagDias:int(c.diagDias)||35, boostDias:int(c.boostDias)||14}; }
 
 /* ---------- animais ---------- */
@@ -482,17 +494,88 @@ function normalizar(s){
 }
 function statusSync(t){ const el=$('sync'); if(el) el.textContent=t; }
 function lerBackup(){ try{ return JSON.parse(localStorage.getItem(BACKUP_LOCAL)||'null'); }catch(e){ return null; } }
-function guardarLocal(){ try{ localStorage.setItem(BACKUP_LOCAL, JSON.stringify({cad, animais, eventos, tratamentos, pesagens})); }catch(e){} }
+function guardarLocal(){ if(SEM_DADOS || !CARREGOU) return; try{ localStorage.setItem(BACKUP_LOCAL, JSON.stringify({cad, animais, eventos, tratamentos, pesagens})); }catch(e){} }
 function salvar(){
+  if(SEM_DADOS){ avisoTrava(); return; }
   guardarLocal(); pendente=true; statusSync('Salvando…');
   clearTimeout(salvando);
   salvando=setTimeout(enviarCad,400);
 }
 function enviarCad(){
   clearTimeout(salvando); salvando=null;
-  if(!pendente || !cadRef) return;
+  if(!pendente || !cadRef || SEM_DADOS) return;
   pendente=false; acompanhar(()=>cadRef.set(JSON.parse(JSON.stringify(cad))));
 }
+
+/* ============================ PROTEÇÃO DOS DADOS ============================
+   Se o documento dados/geral "não existir" (internet ruim: o Firestore responde
+   pelo cache do celular), o sistema NUNCA cria dados vazios por cima: liga a
+   trava SEM_DADOS e não grava nada (nem na nuvem, nem na cópia do celular).
+   ========================================================================= */
+const TXT_TRAVA='Sem conexão com o servidor, nada será salvo.';
+function avisoTrava(){ toast(TXT_TRAVA+' Feche e abra o sistema com internet boa.', true); }
+function ativarTrava(){
+  if(!SEM_DADOS){ SEM_DADOS=true; pendente=false; clearTimeout(salvando); avisoTrava(); }
+  const b=$('travabar'); if(b){ b.innerHTML=TXT_TRAVA+' Feche e abra o sistema de novo com internet boa. Se os dados não voltarem, use a <a href="?resgate">tela de resgate</a>.'; b.className='on'; }
+}
+function liberarTrava(){
+  if(!SEM_DADOS) return; SEM_DADOS=false;
+  const b=$('travabar'); if(b){ b.textContent=''; b.className=''; }
+  toast('Conexão com o servidor voltou. Pode lançar normalmente.');
+}
+
+/* ---------- cópias automáticas ----------
+   No celular: uma por dia (roca_hist_AAAA-MM-DD), guarda as 10 últimas.
+   No servidor: uma por dia na coleção backups (id = data), lida direto do servidor. */
+const HIST_PREFIXO='roca_hist_', HIST_DIAS=10, COLS=['animais','eventos','tratamentos','pesagens'];
+const dadosAtuais = () => ({cad, animais, eventos, tratamentos, pesagens});
+function resumoDados(d){
+  const c=normalizar(JSON.parse(JSON.stringify(d.cad||{})));
+  return {animais:(d.animais||[]).length, ativos:(d.animais||[]).filter(a=>(a.situacao||'ativa')==='ativa').length, eventos:(d.eventos||[]).length,
+    tratamentos:(d.tratamentos||[]).length, pesagens:(d.pesagens||[]).length, parceiros:c.parceiros.length, folhas:Object.keys(c.folhas).length, caixa:c.caixa.lancs.length};
+}
+function textoResumo(r){
+  if(!r) return 'vazio';
+  const p=(n,um,v)=>n+' '+(n===1?um:v);
+  return [p(r.animais,'animal','animais')+(r.animais?' ('+r.ativos+' no rebanho)':''), p(r.eventos,'evento','eventos'), p(r.tratamentos,'remédio','remédios'),
+    p(r.pesagens,'pesagem','pesagens'), p(r.parceiros,'parceiro','parceiros'), p(r.folhas,'folha do leite','folhas do leite'), p(r.caixa,'lançamento no caixa','lançamentos no caixa')].join(' · ');
+}
+const temDados = d => { const r=resumoDados(d); return r.animais+r.eventos+r.tratamentos+r.pesagens+r.parceiros+r.folhas+r.caixa>0; };
+function chavesHist(){ const k=[]; try{ for(let i=0;i<localStorage.length;i++){ const x=localStorage.key(i); if(x&&x.startsWith(HIST_PREFIXO)) k.push(x); } }catch(e){} return k.sort().reverse(); }
+function copiaLocalDoDia(){
+  if(SEM_DADOS || !temDados(dadosAtuais())) return;
+  const chave=HIST_PREFIXO+hoje();
+  try{
+    if(localStorage.getItem(chave)) return;
+    const txt=JSON.stringify({gerado:new Date().toISOString(), ...dadosAtuais()});
+    try{ localStorage.setItem(chave, txt); }
+    catch(e){ const v=chavesHist(); if(v.length) localStorage.removeItem(v[v.length-1]); localStorage.setItem(chave, txt); }  // celular cheio: tira a mais antiga
+    chavesHist().slice(HIST_DIAS).forEach(k=>localStorage.removeItem(k));
+  }catch(e){ console.warn('cópia do dia no celular', e); }
+}
+async function lerServidor(){
+  const o={source:'server'}, s=await cadRef.get(o), d={cad:s.exists?s.data():null};
+  for(const c of COLS){ const q=await db.collection(c).get(o); d[c]=q.docs.map(x=>({id:x.id,...x.data()})); }
+  return d;
+}
+function docBackup(tipo, d){
+  const json=JSON.stringify({formato:'roca', versao:1, gerado:new Date().toISOString(), cad:d.cad||{}, animais:d.animais||[], eventos:d.eventos||[], tratamentos:d.tratamentos||[], pesagens:d.pesagens||[]});
+  if(json.length>950000) throw new Error('grande-demais');   // limite de 1 MB por documento do Firestore
+  return {tipo, em:Date.now(), dia:hoje(), resumo:resumoDados(d), json};
+}
+async function copiaServidorDoDia(){
+  const dia=hoje();
+  try{ if(localStorage.getItem('roca_bkp_srv')===dia) return; }catch(e){}
+  if(SEM_DADOS || !online()) return;
+  try{
+    const d=await lerServidor();
+    if(!d.cad || SEM_DADOS) return;               // servidor sem dados: não guarda cópia vazia
+    const ref=db.collection('backups').doc(dia), ja=await ref.get({source:'server'});
+    if(!ja.exists){ if(!temDados(d)) return; await ref.set(docBackup('diario', d)); }
+    try{ localStorage.setItem('roca_bkp_srv', dia); }catch(e){}
+  }catch(e){ console.warn('cópia do dia no servidor', e&&(e.code||e.message)); }
+}
+function copiasDoDia(){ copiaLocalDoDia(); copiaServidorDoDia(); }
 
 /* ============================ SEM INTERNET ============================
    O Firestore guarda no próprio celular (IndexedDB) tudo o que é lançado
@@ -505,6 +588,7 @@ let fila=0, filaDesde=0, aguardando=false, ficouOffline=false, persistente=false
 try{ aguardando=localStorage.getItem(PEND_LOCAL)==='1'; ficouOffline=aguardando; }catch(e){}
 const online = () => navigator.onLine!==false;
 function acompanhar(fazer){
+  if(SEM_DADOS){ avisoTrava(); return Promise.resolve(); }
   let p; try{ p=Promise.resolve(fazer()); }catch(e){ p=Promise.reject(e); }
   if(!fila) filaDesde=Date.now();
   fila++; marcarAguardando(); atualizarRede(); setTimeout(atualizarRede,6500);
@@ -552,16 +636,22 @@ function escutar(){
   const pronto=fonte=>{
     if(Object.keys(chegou).length===FONTES){ redesenhar(); return; }
     chegou[fonte]=1;
-    if(Object.keys(chegou).length===FONTES){ $('carregando').style.display='none'; render(); }
+    if(Object.keys(chegou).length===FONTES){ CARREGOU=true; guardarLocal(); $('carregando').style.display='none'; render(); copiasDoDia(); }
   };
   const erro=err=>{ console.error(err); $('carregando').style.display='none';
     toast(err.code==='permission-denied'?'Esta conta não tem acesso aos dados.':'Erro ao carregar os dados.', true); };
   const copia=lerBackup(), doCelular=snap=>snap.metadata&&snap.metadata.fromCache;
   unsubs.push(cadRef.onSnapshot(snap=>{
     if(chegou.cad && (pendente || snap.metadata.hasPendingWrites)) return;
-    let d=snap.exists?snap.data():null;
-    if(!d && doCelular(snap) && copia && copia.cad) d=copia.cad;  // sem sinal e sem cache: usa a cópia do celular
-    cad=normalizar(d||{});
+    if(!snap.exists){
+      /* "não existe" quase sempre é internet ruim (resposta do cache). NUNCA grava nada por cima:
+         liga a trava e só mostra a cópia do celular, se tiver. */
+      ativarTrava();
+      if(!chegou.cad) cad=normalizar(copia&&copia.cad ? JSON.parse(JSON.stringify(copia.cad)) : {});
+      pronto('cad'); return;
+    }
+    liberarTrava();
+    cad=normalizar(snap.data());
     guardarLocal(); pronto('cad');
   }, erro));
   const col=(nome,set)=>db.collection(nome).onSnapshot(snap=>{
@@ -579,7 +669,7 @@ function escutar(){
     if(!chegou.tratamentos) tratamentos=copia.tratamentos||[];
     if(!chegou.pesagens) pesagens=copia.pesagens||[];
     ['cad','animais','eventos','tratamentos','pesagens'].forEach(f=>chegou[f]=1);
-    $('carregando').style.display='none'; render(); atualizarRede();
+    CARREGOU=true; $('carregando').style.display='none'; render(); atualizarRede(); copiaLocalDoDia();
   },6000);
   unsubs.push(col('animais', a=>animais=a));
   unsubs.push(col('eventos', a=>eventos=a));
@@ -1261,8 +1351,13 @@ R.conta = () => `
   <div class="panel"><h2>Conta</h2><p class="sub">${esc(auth.currentUser?auth.currentUser.email:'')}</p>
     <div class="tools"><button class="btn sec" onclick="trocarSenha()">Trocar senha por e-mail</button><button class="btn danger" onclick="sair()">Sair</button></div></div>
   <div class="panel"><h2>Cópia de segurança</h2><p class="sub">Baixa um arquivo com o rebanho, eventos, remédios, pesagens, folhas e caixa (sem as fotos). Guarde uma vez por mês.</p>
-    <button class="btn" onclick="baixarBackup()">${I.pdf}Baixar cópia</button></div>`;
-function baixarBackup(){ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify({gerado:new Date().toISOString(), geral:cad, animais, eventos, tratamentos, pesagens},null,1)],{type:'application/json'})); a.download='roca-'+hoje()+'.json'; a.click(); toast('Cópia baixada'); }
+    <button class="btn" onclick="baixarBackup()">${I.pdf}Baixar cópia</button>
+    <p class="sub" style="margin:14px 0 0">O sistema também guarda sozinho uma cópia por dia neste aparelho e no servidor. Para ver ou voltar uma cópia, abra a <a href="?resgate">tela de resgate</a>.</p></div>`;
+function baixarBackup(){ baixarJSON(dadosAtuais(), 'roca-'+hoje()+'.json'); toast('Cópia baixada'); }
+function baixarJSON(d, nome){
+  const txt=JSON.stringify({formato:'roca', versao:1, gerado:new Date().toISOString(), cad:d.cad||{}, animais:d.animais||[], eventos:d.eventos||[], tratamentos:d.tratamentos||[], pesagens:d.pesagens||[]},null,1);
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'})); a.download=nome; document.body.appendChild(a); a.click(); a.remove();
+}
 async function trocarSenha(){ try{ await auth.sendPasswordResetEmail(auth.currentUser.email); toast('Enviamos o link para '+auth.currentUser.email); }catch(e){ toast('Não foi possível enviar o e-mail.',true); } }
 
 /* ============================ FLUXO DE CAIXA ============================
@@ -1572,6 +1667,98 @@ function sair(){
 }
 function sairJa(){ unsubs.forEach(u=>u()); unsubs=[]; try{ localStorage.removeItem(PEND_LOCAL); }catch(e){} auth.signOut().then(()=>location.reload()); }
 
+/* ============================ TELA DE RESGATE (?resgate) ============================
+   Abre sem ligar a sincronização. Mostra os dados atuais do servidor e todas as
+   cópias (celular, histórico do celular e coleção backups), para baixar ou restaurar.
+   Antes de restaurar, guarda a versão atual do servidor em backups/antes_resgate_<horário>.
+   ================================================================================= */
+const RESGATE = /[?&]resgate(=|&|$)/.test(location.search);
+let RG={carregando:true, srv:null, srvErro:'', copias:[], arquivo:null};
+const quandoBR = ms => { const d=new Date(ms); return isNaN(d) ? '—' : br(iso(d))+' às '+pad(d.getHours())+':'+pad(d.getMinutes()); };
+function abrirResgate(){
+  document.body.classList.add('resgate'); pag='resgate'; $('carregando').style.display='none';
+  statusSync('Resgate · sincronização desligada'); render(); carregarResgate();
+}
+/* aceita o formato do site ({cad|geral, animais, ...}) e o do backup do Google Drive ({dados:[{id,dados}], animais:[{id,dados}], ...}) */
+function lerArquivoDados(j){
+  if(!j || typeof j!=='object' || Array.isArray(j)) return null;
+  const plano = x => (x && typeof x==='object' && typeof x.id==='string' && x.dados && typeof x.dados==='object' && Object.keys(x).every(k=>k==='id'||k==='dados')) ? {id:x.id, ...x.dados} : x;
+  let c=j.cad||j.geral;
+  if(!c && Array.isArray(j.dados)){ const g=j.dados.find(x=>x&&x.id==='geral'); c=g&&(g.dados||g); if(c&&c.id==='geral'){ c={...c}; delete c.id; } }
+  if(!c || typeof c!=='object' || Array.isArray(c)) return null;
+  const d={cad:normalizar(JSON.parse(JSON.stringify(c)))};
+  for(const n of COLS){
+    const l=j[n]==null?[]:j[n]; if(!Array.isArray(l)) return null;
+    d[n]=l.map(plano); if(d[n].some(x=>!x||typeof x!=='object'||typeof x.id!=='string'||!x.id)) return null;
+  }
+  return d;
+}
+async function carregarResgate(){
+  RG={carregando:true, srv:null, srvErro:'', copias:[], arquivo:RG.arquivo}; render();
+  const cop=[];
+  const l=lerBackup(); if(l && l.cad) cop.push({origem:'Este aparelho', nota:'cópia que o sistema usa quando está sem internet', quando:'mais recente', d:l, nome:'aparelho'});
+  chavesHist().forEach(k=>{ try{ const j=JSON.parse(localStorage.getItem(k)); const d=lerArquivoDados(j); const dia=k.slice(HIST_PREFIXO.length);
+    if(d) cop.push({origem:'Histórico do aparelho', quando:br(dia)+(j.gerado?' às '+quandoBR(Date.parse(j.gerado)).split(' às ')[1]:''), d, nome:'aparelho-'+dia}); }catch(e){} });
+  try{ RG.srv=await lerServidor(); }catch(e){ RG.srvErro=e&&e.code==='permission-denied'?'Esta conta não tem acesso aos dados.':'Não foi possível ler o servidor. Verifique a internet e toque em Atualizar.'; }
+  try{
+    const q=await db.collection('backups').orderBy('em','desc').limit(60).get({source:'server'});
+    q.docs.forEach(x=>{ const b=x.data(); let d=null; try{ d=lerArquivoDados(JSON.parse(b.json)); }catch(e){}
+      if(d) cop.push({origem:String(x.id).startsWith('antes_resgate')?'Servidor · antes de um resgate':'Servidor · cópia do dia', quando:quandoBR(b.em), d, nome:'servidor-'+x.id}); });
+  }catch(e){ if(!RG.srvErro) RG.srvErro='Não foi possível ler as cópias do servidor.'; console.warn(e); }
+  RG.copias=cop; RG.carregando=false; render();
+}
+function cartaoCopia(c, i, tipo){
+  return `<div class="rg-item"><b>${esc(c.origem)}</b><p class="sub">${esc(c.quando)}${c.nota?' · '+esc(c.nota):''}</p><p class="sub">${esc(textoResumo(resumoDados(c.d)))}</p>
+    <div class="tools"><button class="btn sec sm" onclick="rgBaixar('${tipo}',${i})">${I.pdf}Baixar arquivo (.json)</button>${tipo==='srv'?'':`<button class="btn sm" onclick="rgRestaurar('${tipo}',${i})">Restaurar esta cópia</button>`}</div></div>`;
+}
+const rgCopia = (tipo,i) => tipo==='srv' ? {d:RG.srv, nome:'servidor-atual'} : tipo==='arq' ? RG.arquivo : RG.copias[i];
+function rgBaixar(tipo,i){ const c=rgCopia(tipo,i); if(!c) return; baixarJSON(c.d, 'roca-'+c.nome+'-'+hoje()+'.json'); toast('Arquivo baixado'); }
+R.resgate = () => `
+  <div class="head"><div><h1>Resgate dos dados</h1><p>A sincronização está desligada nesta tela. Nada muda até você tocar em <b>Restaurar</b>.</p></div>
+    <div class="tools"><button class="btn sec" onclick="carregarResgate()">Atualizar</button><button class="btn sec" onclick="location.href=location.pathname">Sair do resgate</button></div></div>
+  ${RG.srvErro?`<div class="aviso perigo"><div><b>Atenção</b>${esc(RG.srvErro)}</div></div>`:''}
+  <div class="panel"><h2>Dados atuais no servidor</h2>
+    ${RG.carregando&&!RG.srv?'<p class="sub">Carregando…</p>':RG.srv?(RG.srv.cad?`<p class="sub">${esc(textoResumo(resumoDados(RG.srv)))}</p>`:`<p class="sub" style="color:var(--wine)"><b>O documento principal (folhas, caixa, parceiros) não existe no servidor.</b> ${esc(textoResumo(resumoDados(RG.srv)))}</p>`)+
+      `<button class="btn sec sm" onclick="rgBaixar('srv',0)">${I.pdf}Baixar arquivo (.json)</button>`:'<p class="sub">Não foi possível ler.</p>'}</div>
+  <div class="panel"><h2>Cópias encontradas</h2><p class="sub">${RG.carregando?'Procurando…':RG.copias.length?RG.copias.length+' cópia(s), da mais nova para a mais antiga em cada lugar.':'Nenhuma cópia encontrada.'}</p>
+    ${RG.copias.map((c,i)=>cartaoCopia(c,i,'cop')).join('')}</div>
+  <div class="panel"><h2>Restaurar de um arquivo</h2><p class="sub">Escolha um arquivo .json baixado do sistema ou do backup do Google Drive.</p>
+    <input type="file" id="rgArq" accept=".json,application/json" class="inp" onchange="rgLerArquivo(this)">
+    ${RG.arquivo?cartaoCopia(RG.arquivo,0,'arq'):''}</div>`;
+function rgLerArquivo(inp){
+  const f=inp.files&&inp.files[0]; if(!f) return;
+  const r=new FileReader();
+  r.onload=()=>{ let d=null; try{ d=lerArquivoDados(JSON.parse(r.result)); }catch(e){}
+    if(!d){ RG.arquivo=null; render(); toast('Esse arquivo não tem os dados no formato do sistema.',true); return; }
+    RG.arquivo={origem:'Arquivo: '+f.name, quando:quandoBR(f.lastModified||Date.now()), d, nome:'arquivo'}; render(); toast('Arquivo lido. Confira o resumo antes de restaurar.'); };
+  r.readAsText(f);
+}
+function rgRestaurar(tipo,i){
+  const c=rgCopia(tipo,i); if(!c) return;
+  abrirModal({titulo:'Restaurar esta cópia?', perigo:true, ok:'Restaurar',
+    desc:`Os dados do servidor vão ficar iguais a esta cópia (${esc(c.origem)}, ${esc(c.quando)}): <b>${esc(textoResumo(resumoDados(c.d)))}</b>. O que existe hoje no servidor é guardado antes numa cópia "antes do resgate". Fotos e documentos não mudam.`,
+    corpo:`<label class="field"><span>Para confirmar, digite RESTAURAR</span><input class="inp" name="conf" autocomplete="off" autocapitalize="characters"></label>`,
+    aoConfirmar:async f=>{
+      if(f.conf.value.trim().toUpperCase()!=='RESTAURAR'){ toast('Digite RESTAURAR para confirmar.',true); return false; }
+      try{ await restaurarDados(c.d); }catch(e){ console.error(e); toast(e&&e.message==='grande-demais'?'Os dados atuais são grandes demais para a cópia de segurança. Baixe o arquivo antes e fale com o suporte.':'Não foi possível restaurar: '+(e&&e.code==='permission-denied'?'sem permissão.':'verifique a internet.'),true); return false; }
+      toast('Cópia restaurada. Toque em Sair do resgate para usar o sistema.'); setTimeout(carregarResgate,50);
+    }});
+}
+async function restaurarDados(d){
+  if(!online()) throw new Error('sem internet');
+  const atual=await lerServidor();
+  const agora=new Date(), id='antes_resgate_'+iso(agora)+'_'+pad(agora.getHours())+'-'+pad(agora.getMinutes())+'-'+pad(agora.getSeconds());
+  await db.collection('backups').doc(id).set(docBackup('antes_resgate', atual));   // se falhar, não restaura nada
+  const ops=[r=>r.set(cadRef, JSON.parse(JSON.stringify(normalizar(d.cad))))];
+  for(const n of COLS){
+    const novos=new Set(d[n].map(x=>x.id));
+    d[n].forEach(x=>{ const o=JSON.parse(JSON.stringify(x)); delete o.id; ops.push(r=>r.set(db.collection(n).doc(x.id), o)); });
+    (atual[n]||[]).forEach(x=>{ if(!novos.has(x.id)) ops.push(r=>r.delete(db.collection(n).doc(x.id))); });
+  }
+  for(let i=0;i<ops.length;i+=400){ const b=db.batch(); ops.slice(i,i+400).forEach(f=>f(b)); await b.commit(); }
+  try{ localStorage.setItem(BACKUP_LOCAL, JSON.stringify({cad:normalizar(d.cad), animais:d.animais, eventos:d.eventos, tratamentos:d.tratamentos, pesagens:d.pesagens})); }catch(e){}
+}
+
 if('serviceWorker' in navigator && /^(https:|http:\/\/(localhost|127\.0\.0\.1))/.test(location.href)) navigator.serviceWorker.register('sw.js').catch(e=>console.warn('sw',e));
 (function iniciar(){
   if(typeof firebase==='undefined'){ document.body.innerHTML='<p style="padding:32px;font-family:sans-serif">Não foi possível carregar o sistema. Verifique a internet e recarregue a página.</p>'; return; }
@@ -1582,7 +1769,9 @@ if('serviceWorker' in navigator && /^(https:|http:\/\/(localhost|127\.0\.0\.1))/
   cadRef=db.collection('dados').doc('geral');
   const h=(location.hash||'').slice(1); if(PAGS.some(p=>p.id===h)) pag=h;
   auth.onAuthStateChanged(u=>{
-    if(u){ $('login').style.display='none'; $('app').style.display='block'; $('contaEmail').textContent=u.email; escutar(); atualizarRede(); if(aguardando) marcarAguardando(); }
+    if(u){ $('login').style.display='none'; $('app').style.display='block'; $('contaEmail').textContent=u.email;
+      if(RESGATE){ abrirResgate(); return; }   // tela de resgate: NÃO liga a sincronização
+      escutar(); atualizarRede(); if(aguardando) marcarAguardando(); }
     else { $('app').style.display='none'; $('login').style.display='grid'; }
   });
   window.addEventListener('beforeunload',e=>{ enviarCad(); if(!persistente && (fila>0)){ e.preventDefault(); e.returnValue=''; } });

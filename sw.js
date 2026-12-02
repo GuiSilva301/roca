@@ -3,7 +3,7 @@
    - Bibliotecas e fontes (Firebase, jsPDF, Google Fonts): usa a cópia guardada; baixa só se não tiver.
    - Dados do Firestore e login NÃO passam por aqui: o próprio Firebase guarda e sincroniza.
    Ao trocar a versão das bibliotecas no index.html, troque também a lista abaixo e a VERSAO. */
-const VERSAO = 'roca-2026-11-26';
+const VERSAO = 'roca-2026-12-02';
 const LIBS = [
   'https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js',
   'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js',
