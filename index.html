@@ -314,7 +314,7 @@ body.resgate #nav,body.resgate #tabbar{display:none}
 /* =====================================================================
    Roça · Gestão do rebanho e do leite
    Dados no Firestore:
-     dados/geral          → parceiros, sêmen/touros, folhas do leite, fluxo de caixa, configurações
+     dados/geral          → parceiros, sêmen/touros, folhas do leite, fluxo de caixa, empréstimos, configurações
      animais/{id}         → um animal por documento
      eventos/{id}         → inseminação, cobertura, diagnóstico, parto, secagem, observação
      tratamentos/{id}     → remédio/vacina: produto, vacas, dose, carência, valor
@@ -334,7 +334,7 @@ const CATEGORIAS = {
 };
 const SITUACOES = {ativa:'No rebanho', vendida:'Vendida', morta:'Morreu', descarte:'Descarte'};
 
-let cad = { parceiros:[], semens:[], folhas:{}, colaboradores:[], lancsFunc:[], caixa:{saldos:{}, lancs:[]}, config:{} };
+let cad = { parceiros:[], semens:[], folhas:{}, colaboradores:[], lancsFunc:[], emprestimos:[], pagEmp:[], caixa:{saldos:{}, lancs:[]}, config:{} };
 let animais=[], eventos=[], tratamentos=[], pesagens=[];
 let db=null, auth=null, cadRef=null, unsubs=[];
 let salvando=null, pendente=false;
@@ -494,7 +494,7 @@ const I = {
 function normalizar(s){
   s=s||{};
   s.parceiros=s.parceiros||[]; s.semens=s.semens||[]; s.folhas=s.folhas||{}; s.config=s.config||{};
-  s.colaboradores=s.colaboradores||[]; s.lancsFunc=s.lancsFunc||[];
+  s.colaboradores=s.colaboradores||[]; s.lancsFunc=s.lancsFunc||[]; s.emprestimos=s.emprestimos||[]; s.pagEmp=s.pagEmp||[];
   // versão de 03/12/2026 (manhã): salário em "salario" e folha em "pagamentos" → passa para o formato da Rodo W
   s.colaboradores.forEach(c=>{ if(c.fixo===undefined) c.fixo=num(c.salario); delete c.salario; delete c.diaPag; delete c.mesSeguinte; });
   if(s.pagamentos){ Object.keys(s.pagamentos).forEach(ref=>((s.pagamentos[ref]||{}).itens||[]).forEach(it=>(it.lancs||[]).forEach(l=>{ const id='mig'+l.id; if(s.lancsFunc.some(x=>x.id===id)) return;
@@ -543,15 +543,15 @@ const dadosAtuais = () => ({cad, animais, eventos, tratamentos, pesagens});
 function resumoDados(d){
   const c=normalizar(JSON.parse(JSON.stringify(d.cad||{})));
   return {animais:(d.animais||[]).length, ativos:(d.animais||[]).filter(a=>(a.situacao||'ativa')==='ativa').length, eventos:(d.eventos||[]).length,
-    tratamentos:(d.tratamentos||[]).length, pesagens:(d.pesagens||[]).length, parceiros:c.parceiros.length, folhas:Object.keys(c.folhas).length, caixa:c.caixa.lancs.length, colaboradores:c.colaboradores.length, lancsFunc:c.lancsFunc.length};
+    tratamentos:(d.tratamentos||[]).length, pesagens:(d.pesagens||[]).length, parceiros:c.parceiros.length, folhas:Object.keys(c.folhas).length, caixa:c.caixa.lancs.length, colaboradores:c.colaboradores.length, lancsFunc:c.lancsFunc.length, emprestimos:c.emprestimos.length+c.pagEmp.length};
 }
 function textoResumo(r){
   if(!r) return 'vazio';
   const p=(n,um,v)=>n+' '+(n===1?um:v);
   return [p(r.animais,'animal','animais')+(r.animais?' ('+r.ativos+' no rebanho)':''), p(r.eventos,'evento','eventos'), p(r.tratamentos,'remédio','remédios'),
-    p(r.pesagens,'pesagem','pesagens'), p(r.parceiros,'parceiro','parceiros'), p(r.folhas,'folha do leite','folhas do leite'), p(r.caixa,'lançamento no caixa','lançamentos no caixa')].concat(r.colaboradores?[p(r.colaboradores,'funcionário','funcionários')]:[]).concat(r.lancsFunc?[p(r.lancsFunc,'vale/falta/extra','vales/faltas/extras')]:[]).join(' · ');
+    p(r.pesagens,'pesagem','pesagens'), p(r.parceiros,'parceiro','parceiros'), p(r.folhas,'folha do leite','folhas do leite'), p(r.caixa,'lançamento no caixa','lançamentos no caixa')].concat(r.colaboradores?[p(r.colaboradores,'funcionário','funcionários')]:[]).concat(r.lancsFunc?[p(r.lancsFunc,'vale/falta/extra','vales/faltas/extras')]:[]).concat(r.emprestimos?[p(r.emprestimos,'lançamento de empréstimo','lançamentos de empréstimos')]:[]).join(' · ');
 }
-const temDados = d => { const r=resumoDados(d); return r.animais+r.eventos+r.tratamentos+r.pesagens+r.parceiros+r.folhas+r.caixa+(r.colaboradores||0)+(r.lancsFunc||0)>0; };
+const temDados = d => { const r=resumoDados(d); return r.animais+r.eventos+r.tratamentos+r.pesagens+r.parceiros+r.folhas+r.caixa+(r.colaboradores||0)+(r.lancsFunc||0)+(r.emprestimos||0)>0; };
 function chavesHist(){ const k=[]; try{ for(let i=0;i<localStorage.length;i++){ const x=localStorage.key(i); if(x&&x.startsWith(HIST_PREFIXO)) k.push(x); } }catch(e){} return k.sort().reverse(); }
 function copiaLocalDoDia(){
   if(SEM_DADOS || !temDados(dadosAtuais())) return;
@@ -699,6 +699,7 @@ const PAGS = [
   {id:'saude', nome:'Remédios e vacinas', i:'remedio'},
   {id:'folha', nome:'Folha do leite', i:'fechamento'},
   {id:'caixa', nome:'Fluxo de caixa', i:'caixa'},
+  {id:'emprestimos', nome:'Empréstimos', i:'caixa'},
   {g:'Funcionários'},
   {id:'fechamento', nome:'Fechamento do mês', i:'fechamento'},
   {id:'vales', nome:'Vales, faltas e folgas', i:'viagens'},
@@ -707,7 +708,7 @@ const PAGS = [
   {id:'cadastros', nome:'Parceiros e sêmen', i:'motoristas'},
   {id:'conta', nome:'Minha conta', i:'conta'}
 ];
-const MAIS_IDS=['reproducao','saude','caixa','fechamento','vales','funcionarios','cadastros','conta'];
+const MAIS_IDS=['reproducao','saude','caixa','emprestimos','fechamento','vales','funcionarios','cadastros','conta'];
 let pag='inicio';
 const V = { mes: mesAtual(), animalId:null, busca:'', fCat:'ativos', fSit:'ativa' };
 function ir(p, opts){ pag=p; if(opts) Object.assign(V,opts); fecharMais(); history.replaceState(null,'','#'+p); window.scrollTo(0,0); render(); }
@@ -725,7 +726,7 @@ function render(){
 }
 function sheet(itens){ $('maisSheet').innerHTML=itens.map(([fn,ic,n])=>`<button onclick="fecharMais();${fn}">${I[ic]}${n}</button>`).join(''); $('mais').classList.add('on'); }
 function abrirMais(){ sheet([["ir('leite')",'gota','Controle leiteiro e boost'],...MAIS_IDS.map(id=>{const p=PAGS.find(x=>x.id===id);return [`ir('${id}')`,p.i,p.nome];}),['sair()','x','Sair']]); }
-function abrirLancar(){ sheet([["formPesagem()",'gota','Dia do boost / pesar leite'],["formServico()",'repro','Inseminação ou cobertura'],["formDiagnostico()",'repro','Diagnóstico de prenhez'],["formParto()",'vaca','Parto'],["formTratamento()",'remedio','Remédio ou vacina'],["formAnimal()",'vaca','Novo animal'],["formLancF()",'viagens','Vale, falta, folga ou extra de funcionário'],["formCaixa()",'caixa','Lançamento no caixa']]); }
+function abrirLancar(){ sheet([["formPesagem()",'gota','Dia do boost / pesar leite'],["formServico()",'repro','Inseminação ou cobertura'],["formDiagnostico()",'repro','Diagnóstico de prenhez'],["formParto()",'vaca','Parto'],["formTratamento()",'remedio','Remédio ou vacina'],["formAnimal()",'vaca','Novo animal'],["formLancF()",'viagens','Vale, falta, folga ou extra de funcionário'],["formCaixa()",'caixa','Lançamento no caixa'],["formPagEmp()",'caixa','Pagamento de empréstimo']]); }
 function fecharMais(){ $('mais').classList.remove('on'); }
 
 /* ============================ MODAL ============================ */
@@ -1406,6 +1407,7 @@ function caixaAutoTodos(ym){
       out.push({id:key, auto:'adiantamento', ref, tipo:'entrada', data:dd.recebidoEm, desc:`${dd.desc||'Adiantamento'} (desconta na folha de ${refTxt(ref)})`, valor:num(dd.valor), pago:p(key,dd.recebidoEm<=hoje())}); });
   });
   caixaFolhaFunc(ym, out, p);
+  caixaEmprestimos(ym, out, p);
   tratamentos.filter(t=>t.caixa!==false&&num(t.valor)>0&&noMes(t.data,ym)).forEach(t=>{ const key='rem:'+t.id;
     out.push({id:key, auto:'remedio', tratId:t.id, criado:tempo(t), tipo:'saida', data:t.data, desc:`Remédio: ${t.produto}${t.vacas&&t.vacas.length?' ('+t.vacas.map(id=>nomeAnimal(id)).join(', ')+')':''}`, valor:num(t.valor), pago:p(key,t.data<=hoje())}); });
   return out;
@@ -1436,7 +1438,7 @@ R.caixa = () => {
   </div>
   <div class="panel">${c.linhas.length?`<div class="tw"><table><thead><tr><th>Dia</th><th>Descrição</th><th class="n hide-m">Valor</th><th class="n">Saldo</th><th class="hide-m">Pago</th><th class="hide-m"></th></tr></thead><tbody>
     <tr><td class="muted">01/${ym.slice(5)}</td><td class="muted">Começo do mês</td><td class="hide-m"></td><td class="n money">${brl(c.inicio)}</td><td class="hide-m"></td><td class="hide-m"></td></tr>
-    ${c.linhas.map(l=>`<tr${l.pago?' style="opacity:.6"':''}><td>${brCurto(l.data)}</td><td style="cursor:pointer" onclick="${l.auto?`abrirAuto('${l.id}')`:`formCaixa('${l.id}')`}">${esc(l.desc)}${vincTags(l)}${l.ref&&!l.auto?` <span class="tag t-mut">ref. ${refTxt(l.ref)}</span>`:''}${clipBtn(l.anexos)}${l.auto?` <span class="tag t-acc">${{leite:'da folha',repasse:'da folha',adiantamento:'da folha',remedio:'dos remédios',salario:'do fechamento',extras:'do fechamento',comissao:'do fechamento',vale:'dos vales'}[l.auto]}</span>`:''}${l.ajustado?` <span class="tag t-warn" title="Original: ${brl(l.valorHolerite)}">ajustado no caixa</span>`:''}${l.pago?` <span class="tag t-ok nc">${l.tipo==='entrada'?'recebido':'pago'}</span>`:''}${l.obsAjuste?`<div class="muted" style="font-size:12px">${esc(l.obsAjuste)}</div>`:''}<div class="mob money ${l.tipo==='entrada'?'pos':'neg'}" style="font-size:13px">${l.tipo==='entrada'?'+':'−'}${brl(l.valor)}</div></td>
+    ${c.linhas.map(l=>`<tr${l.pago?' style="opacity:.6"':''}><td>${brCurto(l.data)}</td><td style="cursor:pointer" onclick="${l.auto?`abrirAuto('${l.id}')`:`formCaixa('${l.id}')`}">${esc(l.desc)}${vincTags(l)}${l.ref&&!l.auto?` <span class="tag t-mut">ref. ${refTxt(l.ref)}</span>`:''}${clipBtn(l.anexos)}${l.auto?` <span class="tag t-acc">${{leite:'da folha',repasse:'da folha',adiantamento:'da folha',remedio:'dos remédios',salario:'do fechamento',extras:'do fechamento',comissao:'do fechamento',vale:'dos vales',emprestimo:'dos empréstimos',devolucao:'dos empréstimos'}[l.auto]}</span>`:''}${l.ajustado?` <span class="tag t-warn" title="Original: ${brl(l.valorHolerite)}">ajustado no caixa</span>`:''}${l.pago?` <span class="tag t-ok nc">${l.tipo==='entrada'?'recebido':'pago'}</span>`:''}${l.obsAjuste?`<div class="muted" style="font-size:12px">${esc(l.obsAjuste)}</div>`:''}<div class="mob money ${l.tipo==='entrada'?'pos':'neg'}" style="font-size:13px">${l.tipo==='entrada'?'+':'−'}${brl(l.valor)}</div></td>
       <td class="n money hide-m ${l.tipo==='entrada'?'pos':'neg'}">${l.tipo==='entrada'?'+':'−'}${brl(l.valor)}</td>
       <td class="n money ${l.saldo<0?'neg':''}"><b>${brl(l.saldo)}</b></td>
       <td class="hide-m"><label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer;font-size:13px"><input type="checkbox" class="chk" ${l.pago?'checked':''} onchange="marcarPago('${l.id}',this.checked)">${l.tipo==='entrada'?'recebido':'pago'}</label></td>
@@ -1454,7 +1456,7 @@ R.caixa = () => {
     const ks=Object.keys(g).sort(); if(!ks.length) return '';
     return `<div class="panel"><h2>Por vaca, parceiro, funcionário ou referência</h2><p class="sub">Lançamentos do mês ligados a uma vaca (inclui remédios), a um parceiro (inclui repasses), a um funcionário (salário, extras, comissões e vales) ou a outra referência.</p><div class="tw"><table><thead><tr><th>Referente a</th><th class="n hide-m">Entradas</th><th class="n hide-m">Saídas</th><th class="n">Resultado</th></tr></thead><tbody>
       ${ks.map(k=>{ const x=g[k], res=r2(x.ent-x.sai); return `<tr><td>${x.nome}</td><td class="n money pos hide-m">${x.ent?brl(x.ent):'—'}</td><td class="n money neg hide-m">${x.sai?brl(x.sai):'—'}</td><td class="n money ${res<0?'neg':''}"><b>${brl(res)}</b></td></tr>`; }).join('')}</tbody></table></div></div>`; })()}
-  <div class="ajuda" style="margin-top:10px">Entram sozinhos: o leite recebido e os repasses aos parceiros (nas datas da folha do leite), os adiantamentos, os remédios com valor e os pagamentos dos funcionários (salário, extras, comissões e vales).</div>
+  <div class="ajuda" style="margin-top:10px">Entram sozinhos: o leite recebido e os repasses aos parceiros (nas datas da folha do leite), os adiantamentos, os remédios com valor e os pagamentos dos funcionários (salário, extras, comissões e vales) e os empréstimos (o dinheiro emprestado e o que for devolvido em dinheiro).</div>
   ${C_manual(ym)?`<div class="tools" style="margin-top:12px"><button class="btn sm sec" onclick="copiarCaixa()">Copiar as contas deste mês para ${MESES[+somaMes(ym,1).slice(5)-1]}</button></div>`:''}`;
 };
 /* Vínculo opcional do lançamento do caixa: caminhão, motorista e/ou outra referência (aceita o formato antigo). */
@@ -1516,13 +1518,13 @@ function formCaixa(id){
     }});
 }
 function marcarPago(id,on){
-  if(/^(lei|rep|adi|rem|sal|ext|com|vale):/.test(id)){ cad.caixa.pagosAuto=cad.caixa.pagosAuto||{}; cad.caixa.pagosAuto[id]=on; salvar(); render(); return; }
+  if(/^(lei|rep|adi|rem|sal|ext|com|vale|emp|dev):/.test(id)){ cad.caixa.pagosAuto=cad.caixa.pagosAuto||{}; cad.caixa.pagosAuto[id]=on; salvar(); render(); return; }
   const l=cad.caixa.lancs.find(x=>x.id===id); if(!l) return; l.pago=on; salvar(); render(); }
 function abrirAuto(id){
   const l=caixaAuto(V.mes).find(x=>x.id===id); if(!l) return;
   const orig=l.ajustado?l.valorHolerite:l.valor;
-  const origem={leite:`folha do leite de ${mesNome(l.ref||V.mes)} (valor bruto − descontos)`, repasse:`repasse da folha do leite de ${mesNome(l.ref||V.mes)}`, adiantamento:`adiantamento lançado na folha de ${mesNome(l.ref||V.mes)}`, remedio:`remédio lançado em ${br(l.dataOriginal||l.data)}`, salario:`salário de ${mesNome(l.ref)} de ${esc(colab(l.colabId).nome)} (fixo + benefícios − vales, faltas e descontos)`, extras:`extras de ${mesNome(l.ref)} de ${esc(colab(l.colabId).nome)}`, comissao:`comissão de ${esc(colab(l.colabId).nome)} referente a ${mesNome(l.ref)}`, vale:`vale de ${esc(colab(l.colabId).nome)} lançado em ${br(l.dataOriginal||l.data)}`}[l.auto]+(l.colabId?pixLinhaF(colab(l.colabId)):'');
-  const botao=(l.auto==='salario'||l.auto==='extras')?`<button type="button" class="btn sec" style="margin-right:auto" onclick="V.abertos=V.abertos||{};V.abertos['${l.colabId}']=true;fecharModal();ir('fechamento',{mes:'${l.ref}'})">Abrir holerite</button>`:(l.auto==='comissao'||l.auto==='vale')?`<button type="button" class="btn sec" style="margin-right:auto" onclick="formLancF('${l.lancId}')">Abrir lançamento</button>`:l.auto==='remedio'?`<button type="button" class="btn sec" style="margin-right:auto" onclick="formTratamento('${l.tratId}')">Abrir remédio</button>`:`<button type="button" class="btn sec" style="margin-right:auto" onclick="fecharModal();ir('folha',{mes:'${l.ref}'})">Abrir folha</button>`;
+  const origem={leite:`folha do leite de ${mesNome(l.ref||V.mes)} (valor bruto − descontos)`, repasse:`repasse da folha do leite de ${mesNome(l.ref||V.mes)}`, adiantamento:`adiantamento lançado na folha de ${mesNome(l.ref||V.mes)}`, remedio:`remédio lançado em ${br(l.dataOriginal||l.data)}`, salario:`salário de ${mesNome(l.ref)} de ${esc(colab(l.colabId).nome)} (fixo + benefícios − vales, faltas e descontos)`, extras:`extras de ${mesNome(l.ref)} de ${esc(colab(l.colabId).nome)}`, comissao:`comissão de ${esc(colab(l.colabId).nome)} referente a ${mesNome(l.ref)}`, vale:`vale de ${esc(colab(l.colabId).nome)} lançado em ${br(l.dataOriginal||l.data)}`, emprestimo:`tela de empréstimos (dinheiro emprestado em ${br(l.dataOriginal||l.data)})`, devolucao:`tela de empréstimos (devolução em ${br(l.dataOriginal||l.data)})`}[l.auto]+(l.colabId?pixLinhaF(colab(l.colabId)):'');
+  const botao=(l.auto==='salario'||l.auto==='extras')?`<button type="button" class="btn sec" style="margin-right:auto" onclick="V.abertos=V.abertos||{};V.abertos['${l.colabId}']=true;fecharModal();ir('fechamento',{mes:'${l.ref}'})">Abrir holerite</button>`:(l.auto==='comissao'||l.auto==='vale')?`<button type="button" class="btn sec" style="margin-right:auto" onclick="formLancF('${l.lancId}')">Abrir lançamento</button>`:l.auto==='remedio'?`<button type="button" class="btn sec" style="margin-right:auto" onclick="formTratamento('${l.tratId}')">Abrir remédio</button>`:l.empId?`<button type="button" class="btn sec" style="margin-right:auto" onclick="fecharModal();ir('emprestimos')">Abrir empréstimos</button>`:`<button type="button" class="btn sec" style="margin-right:auto" onclick="fecharModal();ir('folha',{mes:'${l.ref}'})">Abrir folha</button>`;
   abrirModal({titulo:esc(l.desc), ok:'Salvar no caixa',
     desc:`Vem da ${origem}. Valor original: <b>${brl(orig)}</b>. Mudar o valor ou o dia aqui altera <b>só o fluxo de caixa</b>.`,
     corpo:`<div class="fg">
@@ -1569,6 +1571,127 @@ function copiarCaixa(){
     ls.forEach((l,i)=>cad.caixa.lancs.push({id:uid()+i, criado:Date.now()+i, tipo:l.tipo, desc:l.desc, valor:l.valor, pago:false, vinc:l.vinc||null, data:para+'-'+pad(Math.min(+l.data.slice(8),ult))}));
     salvar(); V.mes=para; toast(`${ls.length} lançamento(s) copiados para ${mesNome(para)}`);
   });
+}
+
+/* ============================ EMPRÉSTIMOS ============================
+   Dinheiro que alguém pegou emprestado da roça (ex.: a mãe).
+   cad.emprestimos: [{id, criado, pessoa, data, valor, desc, caixa (saiu do caixa), anexos}]
+   cad.pagEmp:      [{id, criado, empId, data, valor, desc, tipo:'conta'|'dinheiro', anexos}]
+   - 'conta': a pessoa pagou do bolso uma despesa da roça → abate a dívida, não mexe no caixa.
+   - 'dinheiro': devolveu em dinheiro → abate a dívida e entra no caixa (dev:id).
+   No caixa (calculado): emp:id saída na data do empréstimo (se saiu do caixa). */
+const pagsEmp = id => cad.pagEmp.filter(p=>p.empId===id).sort((a,b)=>(a.data||'').localeCompare(b.data||'')||tempo(a)-tempo(b));
+function calcEmp(e){ const ps=pagsEmp(e.id), pago=r2(soma(ps,p=>p.valor)), falta=r2(num(e.valor)-pago); return {ps, pago, falta, quitado:falta<=0.005}; }
+const empTxt = e => `${e.pessoa} (${br(e.data)})`;
+function caixaEmprestimos(ym, out, p){
+  cad.emprestimos.filter(e=>e.caixa!==false&&num(e.valor)>0&&noMes(e.data,ym)).forEach(e=>{ const key='emp:'+e.id;
+    out.push({id:key, auto:'emprestimo', empId:e.id, criado:tempo(e), tipo:'saida', data:e.data, desc:`Empréstimo para ${e.pessoa}${e.desc?' · '+e.desc:''}`, valor:num(e.valor), pago:p(key,e.data<=hoje()), vinc:{texto:'Empréstimo '+e.pessoa}}); });
+  cad.pagEmp.filter(x=>x.tipo==='dinheiro'&&num(x.valor)>0&&noMes(x.data,ym)).forEach(x=>{ const e=cad.emprestimos.find(y=>y.id===x.empId); if(!e) return; const key='dev:'+x.id;
+    out.push({id:key, auto:'devolucao', empId:e.id, criado:tempo(x), tipo:'entrada', data:x.data, desc:`${e.pessoa} devolveu do empréstimo${x.desc?' · '+x.desc:''}`, valor:num(x.valor), pago:p(key,x.data<=hoje()), vinc:{texto:'Empréstimo '+e.pessoa}}); });
+}
+R.emprestimos = () => {
+  const es=cad.emprestimos.map(e=>({e, c:calcEmp(e)})).sort((a,b)=>(a.c.quitado-b.c.quitado)||(b.e.data||'').localeCompare(a.e.data||''));
+  const abertos=es.filter(x=>!x.c.quitado), quit=es.filter(x=>x.c.quitado);
+  const tot=r2(soma(es,x=>x.e.valor)), pago=r2(soma(es,x=>x.c.pago)), falta=r2(soma(abertos,x=>x.c.falta));
+  const porPessoa={}; abertos.forEach(x=>{ const k=x.e.pessoa.trim(); porPessoa[k]=r2((porPessoa[k]||0)+x.c.falta); });
+  const card=({e,c})=>{ const pct=num(e.valor)>0?Math.min(100,Math.round(c.pago/num(e.valor)*100)):100;
+    return `<div class="panel"${c.quitado?' style="opacity:.75"':''}>
+      <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap">
+        <div><h2 style="margin:0">${esc(e.pessoa)} ${c.quitado?'<span class="tag t-ok">quitado</span>':'<span class="tag t-warn">em aberto</span>'}</h2>
+          <div class="muted" style="font-size:13px">Pegou ${brl(e.valor)} em ${br(e.data)}${e.desc?' · '+esc(e.desc):''}${e.caixa===false?' · não saiu do caixa':''}${clipBtn(e.anexos)}</div></div>
+        <div style="text-align:right"><div class="muted" style="font-size:12px">${c.quitado?(c.falta<-0.005?'pagou a mais':'falta pagar'):'falta pagar'}</div><div class="money ${c.quitado?'pos':'neg'}" style="font-size:22px;font-weight:700">${brl(c.falta<-0.005?-c.falta:Math.max(0,c.falta))}</div></div>
+      </div>
+      <div style="height:10px;background:var(--paper);border-radius:6px;margin:10px 0 4px;overflow:hidden"><div style="height:100%;width:${pct}%;background:var(--jade)"></div></div>
+      <div class="muted" style="font-size:12px;margin-bottom:8px">${brl(c.pago)} pagos (${pct}%)</div>
+      ${c.ps.length?`<div class="tw"><table><thead><tr><th>Dia</th><th>Pagamento</th><th class="n">Valor</th><th class="hide-m"></th></tr></thead><tbody>
+        ${c.ps.map(p=>`<tr><td>${brCurto(p.data)}</td><td style="cursor:pointer" onclick="formPagEmp('${p.id}')">${esc(p.desc||(p.tipo==='dinheiro'?'Devolveu em dinheiro':'Pagou uma conta da roça'))} <div><span class="tag ${p.tipo==='dinheiro'?'t-acc':'t-mut'}">${p.tipo==='dinheiro'?'em dinheiro':'pagou conta'}</span></div>${clipBtn(p.anexos)}</td><td class="n money pos">${brl(p.valor)}</td>
+          <td class="act hide-m"><button class="icon-btn" title="Editar" onclick="formPagEmp('${p.id}')">${I.editar}</button><button class="icon-btn" title="Apagar" onclick="apagarPagEmp('${p.id}')">${I.lixo}</button></td></tr>`).join('')}
+      </tbody></table></div><div class="ajuda mob">Toque no pagamento para editar ou apagar.</div>`:'<div class="muted" style="font-size:13px">Nenhum pagamento ainda.</div>'}
+      <div class="tools" style="margin-top:10px">${c.quitado?'':`<button class="btn sm" onclick="formPagEmp(null,'${e.id}')">${I.lancar}Lançar pagamento</button>`}<button class="btn sm sec" onclick="formEmprestimo('${e.id}')">${I.editar}Editar empréstimo</button></div>
+    </div>`; };
+  return `
+  <div class="head"><div><h1>Empréstimos</h1><p>Dinheiro que alguém pegou da roça. Cada conta da roça que a pessoa paga do próprio bolso abate da dívida, até quitar.</p></div>
+    <div class="tools"><button class="btn" onclick="formEmprestimo()">${I.lancar}Novo empréstimo</button></div></div>
+  ${es.length?`<div class="faixa">
+    <div><div class="l">Falta pagar</div><div class="v money ${falta>0?'neg':''}">${brl(falta)}</div><div class="s">${abertos.length} em aberto</div></div>
+    <div><div class="l">Já pago</div><div class="v money pos">${brl(pago)}</div></div>
+    <div><div class="l">Total emprestado</div><div class="v money">${brl(tot)}</div><div class="s">${quit.length} quitado(s)</div></div>
+  </div>
+  ${Object.keys(porPessoa).length>1?`<div class="ajuda" style="margin-bottom:10px">Por pessoa: ${Object.entries(porPessoa).map(([n,v])=>`<b>${esc(n)}</b> deve ${brl(v)}`).join(' · ')}</div>`:''}
+  ${abertos.map(card).join('')}
+  ${quit.length?`<h2 style="margin:18px 0 8px">Quitados</h2>${quit.map(card).join('')}`:''}`
+  :`<div class="panel"><div class="vazio">Nenhum empréstimo lançado.<br><button class="btn" onclick="formEmprestimo()">Lançar um empréstimo</button></div></div>`}
+  <div class="ajuda" style="margin-top:10px">O empréstimo sai do fluxo de caixa no dia em que foi pego. Conta paga pela pessoa só abate a dívida (o dinheiro não passou pela conta da roça). Devolução em dinheiro abate a dívida e entra no caixa.</div>`;
+};
+function formEmprestimo(id){
+  const e=id?cad.emprestimos.find(x=>x.id===id):{pessoa:'', data:hoje(), valor:0, desc:'', caixa:true};
+  if(!e) return;
+  const nomes=[...new Set(cad.emprestimos.map(x=>x.pessoa))];
+  abrirModal({titulo:id?'Editar empréstimo':'Novo empréstimo', desc:'Quem pegou dinheiro da roça, quanto e quando.',
+    corpo:`<div class="fg">
+      <label class="field full"><span>Quem pegou</span><input class="inp" name="pessoa" value="${esc(e.pessoa)}" list="sugEmp" autocomplete="off" placeholder="Ex.: Mãe" required></label>
+      <label class="field"><span>Dia</span><input class="inp" type="date" name="data" value="${esc(e.data)}" required></label>
+      <label class="field"><span>Valor (R$)</span><input class="inp num" name="valor" inputmode="decimal" value="${fmtInp(e.valor)}" required></label>
+      <label class="field full"><span>Observação (opcional)</span><input class="inp" name="desc" value="${esc(e.desc||'')}" placeholder="Ex.: para a reforma da casa"></label>
+    </div><datalist id="sugEmp">${nomes.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
+    <label class="toggle"><input type="checkbox" name="caixa" ${e.caixa!==false?'checked':''}> Saiu do caixa da roça (lançar no fluxo de caixa)</label>
+    ${campoAnexos(e.anexos)}`,
+    extra:id?`<button type="button" class="btn danger" style="margin-right:auto" onclick="apagarEmprestimo('${id}')">${I.lixo}Apagar</button>`:'',
+    aoConfirmar:async f=>{
+      const o={pessoa:f.pessoa.value.trim(), data:f.data.value, valor:num(f.valor.value), desc:f.desc.value.trim(), caixa:f.caixa.checked};
+      if(!o.pessoa||!o.data){ toast('Preencha quem pegou e o dia.',true); return false; }
+      if(o.valor<=0){ toast('Informe o valor.',true); return false; }
+      try{ o.anexos=await salvarAnexos('emprestimo'); }catch(err){ return false; }
+      if(id){ const alvo=cad.emprestimos.find(x=>x.id===id); if(!alvo){ toast('Este empréstimo foi apagado.',true); return; } Object.assign(alvo,o); }
+      else cad.emprestimos.push({id:uid(), criado:Date.now(), ...o});
+      salvar(); toast(id?'Empréstimo atualizado':'Empréstimo lançado');
+    }});
+}
+function apagarEmprestimo(id){
+  const e=cad.emprestimos.find(x=>x.id===id); if(!e) return; const n=pagsEmp(id).length;
+  confirmar('Apagar este empréstimo?', `${esc(e.pessoa)} · ${brl(e.valor)} em ${br(e.data)}.${n?` Os ${n} pagamento(s) lançados também serão apagados.`:''} Sai também do fluxo de caixa.`, 'Apagar', ()=>{
+    pagsEmp(id).forEach(p=>apagarAnexosDe(p.anexos)); apagarAnexosDe(e.anexos);
+    cad.pagEmp=cad.pagEmp.filter(p=>p.empId!==id); cad.emprestimos=cad.emprestimos.filter(x=>x.id!==id); salvar(); toast('Empréstimo apagado'); });
+}
+function formPagEmp(id, empPadrao){
+  const p=id?cad.pagEmp.find(x=>x.id===id):{empId:empPadrao||'', data:hoje(), valor:0, desc:'', tipo:'conta'};
+  if(!p) return;
+  const abertos=cad.emprestimos.filter(e=>e.id===p.empId||!calcEmp(e).quitado);
+  if(!abertos.length){ toast('Não há empréstimo em aberto. Lance o empréstimo primeiro.',true); ir('emprestimos'); return; }
+  if(!p.empId&&abertos.length===1) p.empId=abertos[0].id;
+  abrirModal({titulo:id?'Editar pagamento':'Pagamento do empréstimo', desc:'Cada conta da roça que a pessoa pagou abate da dívida.',
+    corpo:`<input type="hidden" name="tipo" value="${p.tipo}">
+    <div class="seg" style="margin-top:8px"><button type="button" class="${p.tipo!=='dinheiro'?'on':''}" onclick="this.form.tipo.value='conta';[...this.parentNode.children].forEach(b=>b.classList.toggle('on',b===this))">Pagou uma conta da roça</button><button type="button" class="${p.tipo==='dinheiro'?'on':''}" onclick="this.form.tipo.value='dinheiro';[...this.parentNode.children].forEach(b=>b.classList.toggle('on',b===this))">Devolveu em dinheiro</button></div>
+    <div class="fg">
+      <label class="field full"><span>Empréstimo</span><select class="inp" name="emp" required onchange="mostrarFaltaEmp()"><option value="">Escolha…</option>${abertos.map(e=>`<option value="${e.id}" ${e.id===p.empId?'selected':''}>${esc(empTxt(e))} · falta ${brl(faltaSemEmp(e,id))}</option>`).join('')}</select></label>
+      <label class="field"><span>Dia</span><input class="inp" type="date" name="data" value="${esc(p.data)}" required></label>
+      <label class="field"><span>Valor (R$)</span><input class="inp num" name="valor" inputmode="decimal" value="${fmtInp(p.valor)}" required></label>
+      <label class="field full"><span>Que conta pagou</span><input class="inp" name="desc" value="${esc(p.desc||'')}" placeholder="Ex.: ração Calp, energia, veterinário"></label>
+    </div><div class="ajuda" id="faltaEmp"></div>${campoAnexos(p.anexos)}`,
+    extra:id?`<button type="button" class="btn danger" style="margin-right:auto" onclick="apagarPagEmp('${id}')">${I.lixo}Apagar</button>`:'',
+    aoConfirmar:async f=>{
+      const o={empId:f.emp.value, tipo:f.tipo.value==='dinheiro'?'dinheiro':'conta', data:f.data.value, valor:num(f.valor.value), desc:f.desc.value.trim()};
+      if(!o.empId||!o.data){ toast('Escolha o empréstimo e o dia.',true); return false; }
+      if(o.valor<=0){ toast('Informe o valor.',true); return false; }
+      const e=cad.emprestimos.find(x=>x.id===o.empId); if(!e){ toast('Este empréstimo foi apagado.',true); return false; }
+      const falta=faltaSemEmp(e,id);
+      if(o.valor>falta+0.005){ toast(`O valor passa do que falta pagar (${brl(falta)}).`,true); return false; }
+      try{ o.anexos=await salvarAnexos('emprestimo'); }catch(err){ return false; }
+      if(id){ const alvo=cad.pagEmp.find(x=>x.id===id); if(!alvo){ toast('Este pagamento foi apagado.',true); return; } Object.assign(alvo,o); }
+      else cad.pagEmp.push({id:uid(), criado:Date.now(), ...o});
+      salvar(); const rest=calcEmp(e).falta;
+      toast(rest<=0.005?`Empréstimo de ${e.pessoa} quitado!`:`Pagamento lançado · falta ${brl(rest)}`);
+    }});
+  if(id&&$('mform')) $('mform').dataset.pag=id;
+  mostrarFaltaEmp();
+}
+/* quanto falta sem contar o pagamento que está sendo editado */
+function faltaSemEmp(e, pagId){ const p=pagId&&cad.pagEmp.find(x=>x.id===pagId); return r2(calcEmp(e).falta+(p&&p.empId===e.id?num(p.valor):0)); }
+function mostrarFaltaEmp(){ const f=$('mform'), el=$('faltaEmp'); if(!f||!el) return; const e=cad.emprestimos.find(x=>x.id===f.emp.value);
+  el.innerHTML=e?`Falta pagar de ${esc(e.pessoa)}${f.dataset.pag?' (sem contar este pagamento)':''}: <b>${brl(faltaSemEmp(e,f.dataset.pag))}</b>. Conta paga por ela não mexe no caixa; dinheiro devolvido entra no caixa.`:''; }
+function apagarPagEmp(id){
+  const p=cad.pagEmp.find(x=>x.id===id); if(!p) return;
+  confirmar('Apagar este pagamento?', `${brl(p.valor)} em ${br(p.data)}. Volta a fazer parte da dívida.`, 'Apagar', ()=>{ apagarAnexosDe(p.anexos); cad.pagEmp=cad.pagEmp.filter(x=>x.id!==id); salvar(); toast('Pagamento apagado'); });
 }
 
 
