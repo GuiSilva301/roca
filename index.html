@@ -1667,11 +1667,14 @@ function formPagEmp(id, empPadrao){
   const abertos=cad.emprestimos.filter(e=>e.id===p.empId||!calcEmp(e).quitado);
   if(!abertos.length){ toast('Não há empréstimo em aberto. Lance o empréstimo primeiro.',true); ir('emprestimos'); return; }
   if(!p.empId&&abertos.length===1) p.empId=abertos[0].id;
+  // pessoa com mais de um empréstimo em aberto: dá para abater de todos (o mais antigo primeiro)
+  const grupos=id?[]:[...new Set(abertos.map(e=>e.pessoa))].filter(n=>empAbertosDe(n).length>1);
+  if(!id&&!p.empId&&grupos.length===1) p.empId='p:'+grupos[0];
   abrirModal({titulo:id?'Editar pagamento':'Pagamento do empréstimo', desc:'Cada conta da roça que a pessoa pagou abate da dívida.',
     corpo:`<input type="hidden" name="tipo" value="${p.tipo}">
     <div class="seg" style="margin-top:8px"><button type="button" class="${p.tipo!=='dinheiro'?'on':''}" onclick="this.form.tipo.value='conta';[...this.parentNode.children].forEach(b=>b.classList.toggle('on',b===this))">Pagou uma conta da roça</button><button type="button" class="${p.tipo==='dinheiro'?'on':''}" onclick="this.form.tipo.value='dinheiro';[...this.parentNode.children].forEach(b=>b.classList.toggle('on',b===this))">Devolveu em dinheiro</button></div>
     <div class="fg">
-      <label class="field full"><span>Empréstimo</span><select class="inp" name="emp" required onchange="mostrarFaltaEmp()"><option value="">Escolha…</option>${abertos.map(e=>`<option value="${e.id}" ${e.id===p.empId?'selected':''}>${esc(empTxt(e))} · falta ${brl(faltaSemEmp(e,id))}</option>`).join('')}</select></label>
+      <label class="field full"><span>Empréstimo</span><select class="inp" name="emp" required onchange="mostrarFaltaEmp()"><option value="">Escolha…</option>${grupos.map(n=>`<option value="p:${esc(n)}" ${p.empId==='p:'+n?'selected':''}>${esc(n)}: todos os empréstimos · falta ${brl(r2(soma(empAbertosDe(n),e=>calcEmp(e).falta)))}</option>`).join('')}${abertos.map(e=>`<option value="${e.id}" ${e.id===p.empId?'selected':''}>${esc(empTxt(e))} · falta ${brl(faltaSemEmp(e,id))}</option>`).join('')}</select></label>
       <label class="field"><span>Dia</span><input class="inp" type="date" name="data" value="${esc(p.data)}" required></label>
       <label class="field"><span>Valor (R$)</span><input class="inp num" name="valor" inputmode="decimal" value="${fmtInp(p.valor)}" required></label>
       <label class="field full"><span>Que conta pagou</span><input class="inp" name="desc" value="${esc(p.desc||'')}" placeholder="Ex.: ração Calp, energia, veterinário"></label>
@@ -1681,6 +1684,17 @@ function formPagEmp(id, empPadrao){
       const o={empId:f.emp.value, tipo:f.tipo.value==='dinheiro'?'dinheiro':'conta', data:f.data.value, valor:num(f.valor.value), desc:f.desc.value.trim()};
       if(!o.empId||!o.data){ toast('Escolha o empréstimo e o dia.',true); return false; }
       if(o.valor<=0){ toast('Informe o valor.',true); return false; }
+      if(o.empId.startsWith('p:')){ // reparte entre os empréstimos da pessoa, do mais antigo para o mais novo
+        const nome=o.empId.slice(2), es=empAbertosDe(nome), total=r2(soma(es,e=>calcEmp(e).falta));
+        if(o.valor>total+0.005){ toast(`O valor passa do que falta pagar (${brl(total)}).`,true); return false; }
+        try{ o.anexos=await salvarAnexos('emprestimo'); }catch(err){ return false; }
+        let resto=o.valor, n=0; const partes=[];
+        es.forEach(e=>{ if(resto<=0.005) return; const v=r2(Math.min(resto,calcEmp(e).falta)); resto=r2(resto-v);
+          cad.pagEmp.push({id:uid()+n, criado:Date.now()+n, ...o, empId:e.id, valor:v, anexos:n?[]:o.anexos}); n++; partes.push({e,v}); });
+        salvar();
+        toast(partes.map(({e,v})=>calcEmp(e).quitado?`quitou o de ${brCurto(e.data)}`:`abateu ${brl(v)} do de ${brCurto(e.data)}`).join(' e ').replace(/^./,c=>c.toUpperCase()));
+        return;
+      }
       const e=cad.emprestimos.find(x=>x.id===o.empId); if(!e){ toast('Este empréstimo foi apagado.',true); return false; }
       const falta=faltaSemEmp(e,id);
       if(o.valor>falta+0.005){ toast(`O valor passa do que falta pagar (${brl(falta)}).`,true); return false; }
@@ -1695,7 +1709,10 @@ function formPagEmp(id, empPadrao){
 }
 /* quanto falta sem contar o pagamento que está sendo editado */
 function faltaSemEmp(e, pagId){ const p=pagId&&cad.pagEmp.find(x=>x.id===pagId); return r2(calcEmp(e).falta+(p&&p.empId===e.id?num(p.valor):0)); }
-function mostrarFaltaEmp(){ const f=$('mform'), el=$('faltaEmp'); if(!f||!el) return; const e=cad.emprestimos.find(x=>x.id===f.emp.value);
+function empAbertosDe(nome){ return cad.emprestimos.filter(e=>e.pessoa===nome&&!calcEmp(e).quitado).sort((a,b)=>(a.data||'').localeCompare(b.data||'')||tempo(a)-tempo(b)); }
+function mostrarFaltaEmp(){ const f=$('mform'), el=$('faltaEmp'); if(!f||!el) return;
+  if(f.emp.value.startsWith('p:')){ const es=empAbertosDe(f.emp.value.slice(2)); el.innerHTML=`O valor quita primeiro o empréstimo mais antigo e o que sobrar abate do seguinte: ${es.map(e=>`${brCurto(e.data)} falta <b>${brl(calcEmp(e).falta)}</b>`).join(' · ')}.`; return; }
+  const e=cad.emprestimos.find(x=>x.id===f.emp.value);
   el.innerHTML=e?`Falta pagar de ${esc(e.pessoa)}${f.dataset.pag?' (sem contar este pagamento)':''}: <b>${brl(faltaSemEmp(e,f.dataset.pag))}</b>. Conta paga por ela aparece no fluxo de caixa em cinza, sem mudar o saldo; dinheiro devolvido entra no caixa.`:''; }
 function apagarPagEmp(id){
   const p=cad.pagEmp.find(x=>x.id===id); if(!p) return;
