@@ -1414,9 +1414,12 @@ function caixaAutoTodos(ym){
 }
 function caixaMes(ym){
   const C=cad.caixa, ini=C.saldos[ym];
-  const ls=[...C.lancs.filter(l=>noMes(l.data,ym)), ...caixaAuto(ym)].sort((a,b)=>a.data.localeCompare(b.data)||tempo(a)-tempo(b));
+  // contas da roça pagas por quem pegou empréstimo: só aparecem para informação (não mexem no saldo)
+  const info=cad.pagEmp.filter(x=>x.tipo!=='dinheiro'&&num(x.valor)>0&&noMes(x.data,ym)).map(x=>{ const e=cad.emprestimos.find(y=>y.id===x.empId); return e&&{id:'pe:'+x.id, info:true, pagId:x.id, empId:e.id, criado:tempo(x), tipo:'saida', data:x.data, desc:`${e.pessoa} pagou: ${x.desc||'conta da roça'}`, valor:num(x.valor), pessoa:e.pessoa}; }).filter(Boolean);
+  const todas=[...C.lancs.filter(l=>noMes(l.data,ym)), ...caixaAuto(ym), ...info].sort((a,b)=>a.data.localeCompare(b.data)||tempo(a)-tempo(b));
+  const ls=todas.filter(l=>!l.info);
   let saldo=num(ini), menor=null;
-  const linhas=ls.map(l=>{ saldo=r2(saldo+(l.tipo==='entrada'?1:-1)*num(l.valor)); if(menor===null||saldo<menor.saldo) menor={saldo,data:l.data}; return {...l, saldo}; });
+  const linhas=todas.map(l=>{ if(l.info) return {...l, saldo}; saldo=r2(saldo+(l.tipo==='entrada'?1:-1)*num(l.valor)); if(menor===null||saldo<menor.saldo) menor={saldo,data:l.data}; return {...l, saldo}; });
   const ent=r2(soma(ls.filter(l=>l.tipo==='entrada'),l=>l.valor)), sai=r2(soma(ls.filter(l=>l.tipo!=='entrada'),l=>l.valor));
   const aPagar=r2(soma(ls.filter(l=>l.tipo!=='entrada'&&!l.pago),l=>l.valor));
   return {temInicio:ini!==undefined&&ini!==null&&ini!=='', inicio:num(ini), linhas, ent, sai, aPagar, fim:r2(num(ini)+ent-sai), menor};
@@ -1427,7 +1430,7 @@ R.caixa = () => {
   const falta=c.menor && c.menor.saldo<0;
   return `
   <div class="head"><div><h1>Fluxo de caixa</h1><p>Quanto tinha no começo do mês, o que vai entrar e o que vai sair em cada dia. O saldo mostra quanto sobra depois de cada lançamento.</p></div>
-    <div class="tools">${seletorMes()}<button class="btn" onclick="formCaixa()">${I.lancar}Novo lançamento</button></div></div>
+    <div class="tools">${seletorMes()}<button class="btn" onclick="formCaixa()">${I.lancar}Novo lançamento</button><button class="btn sec" onclick="formEmprestimo()">${I.lancar}Empréstimo</button>${cad.emprestimos.some(e=>!calcEmp(e).quitado)?`<button class="btn sec" onclick="formPagEmp()">${I.lancar}Pagamento de empréstimo</button>`:''}</div></div>
   ${!c.temInicio?`<div class="aviso info"><div><b>Informe o saldo do começo do mês</b>Quanto tinha na conta no dia 1º de ${mesNome(ym)}. <button class="link" onclick="formSaldo()">Informar saldo inicial</button>${podePuxar?` · <button class="link" onclick="usarSaldoAnterior()">Usar o saldo final de ${MESES[+ant.slice(5)-1]} (${brl(cAnt.fim)})</button>`:''}</div></div>`:''}
   ${falta?`<div class="aviso" style="background:var(--winebg);color:#6d1d27"><div><b>Vai faltar dinheiro em ${br(c.menor.data)}</b>O saldo chega a ${brl(c.menor.saldo)}. É preciso ter mais ${brl(-c.menor.saldo)} na conta até esse dia.</div></div>`:''}
   <div class="faixa">
@@ -1438,7 +1441,9 @@ R.caixa = () => {
   </div>
   <div class="panel">${c.linhas.length?`<div class="tw"><table><thead><tr><th>Dia</th><th>Descrição</th><th class="n hide-m">Valor</th><th class="n">Saldo</th><th class="hide-m">Pago</th><th class="hide-m"></th></tr></thead><tbody>
     <tr><td class="muted">01/${ym.slice(5)}</td><td class="muted">Começo do mês</td><td class="hide-m"></td><td class="n money">${brl(c.inicio)}</td><td class="hide-m"></td><td class="hide-m"></td></tr>
-    ${c.linhas.map(l=>`<tr${l.pago?' style="opacity:.6"':''}><td>${brCurto(l.data)}</td><td style="cursor:pointer" onclick="${l.auto?`abrirAuto('${l.id}')`:`formCaixa('${l.id}')`}">${esc(l.desc)}${vincTags(l)}${l.ref&&!l.auto?` <span class="tag t-mut">ref. ${refTxt(l.ref)}</span>`:''}${clipBtn(l.anexos)}${l.auto?` <span class="tag t-acc">${{leite:'da folha',repasse:'da folha',adiantamento:'da folha',remedio:'dos remédios',salario:'do fechamento',extras:'do fechamento',comissao:'do fechamento',vale:'dos vales',emprestimo:'dos empréstimos',devolucao:'dos empréstimos'}[l.auto]}</span>`:''}${l.ajustado?` <span class="tag t-warn" title="Original: ${brl(l.valorHolerite)}">ajustado no caixa</span>`:''}${l.pago?` <span class="tag t-ok nc">${l.tipo==='entrada'?'recebido':'pago'}</span>`:''}${l.obsAjuste?`<div class="muted" style="font-size:12px">${esc(l.obsAjuste)}</div>`:''}<div class="mob money ${l.tipo==='entrada'?'pos':'neg'}" style="font-size:13px">${l.tipo==='entrada'?'+':'−'}${brl(l.valor)}</div></td>
+    ${c.linhas.map(l=>l.info?`<tr style="background:var(--paper)"><td class="muted">${brCurto(l.data)}</td><td style="cursor:pointer" onclick="formPagEmp('${l.pagId}')">${esc(l.desc)} <span class="tag t-mut">abate empréstimo</span><div class="muted" style="font-size:12px">Pago do bolso de ${esc(l.pessoa)}: não sai do caixa</div><div class="mob muted" style="font-size:13px">${brl(l.valor)}</div></td>
+      <td class="n money hide-m muted">${brl(l.valor)}</td><td class="n money muted">${brl(l.saldo)}</td><td class="hide-m"></td>
+      <td class="act hide-m"><button class="icon-btn" title="Editar" onclick="formPagEmp('${l.pagId}')">${I.editar}</button></td></tr>`:`<tr${l.pago?' style="opacity:.6"':''}><td>${brCurto(l.data)}</td><td style="cursor:pointer" onclick="${l.auto?`abrirAuto('${l.id}')`:`formCaixa('${l.id}')`}">${esc(l.desc)}${vincTags(l)}${l.ref&&!l.auto?` <span class="tag t-mut">ref. ${refTxt(l.ref)}</span>`:''}${clipBtn(l.anexos)}${l.auto?` <span class="tag t-acc">${{leite:'da folha',repasse:'da folha',adiantamento:'da folha',remedio:'dos remédios',salario:'do fechamento',extras:'do fechamento',comissao:'do fechamento',vale:'dos vales',emprestimo:'dos empréstimos',devolucao:'dos empréstimos'}[l.auto]}</span>`:''}${l.ajustado?` <span class="tag t-warn" title="Original: ${brl(l.valorHolerite)}">ajustado no caixa</span>`:''}${l.pago?` <span class="tag t-ok nc">${l.tipo==='entrada'?'recebido':'pago'}</span>`:''}${l.obsAjuste?`<div class="muted" style="font-size:12px">${esc(l.obsAjuste)}</div>`:''}<div class="mob money ${l.tipo==='entrada'?'pos':'neg'}" style="font-size:13px">${l.tipo==='entrada'?'+':'−'}${brl(l.valor)}</div></td>
       <td class="n money hide-m ${l.tipo==='entrada'?'pos':'neg'}">${l.tipo==='entrada'?'+':'−'}${brl(l.valor)}</td>
       <td class="n money ${l.saldo<0?'neg':''}"><b>${brl(l.saldo)}</b></td>
       <td class="hide-m"><label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer;font-size:13px"><input type="checkbox" class="chk" ${l.pago?'checked':''} onchange="marcarPago('${l.id}',this.checked)">${l.tipo==='entrada'?'recebido':'pago'}</label></td>
@@ -1448,7 +1453,7 @@ R.caixa = () => {
   </div>
   ${(()=>{ const o=cad.caixa.ocultos||{}, n=caixaAuto(ym,true).filter(l=>o[l.id]).length; return n?`<div class="ajuda" style="margin-top:10px">${n} lançamento(s) automático(s) tirado(s) deste mês. <button class="link" onclick="trazerAutos()">Trazer de volta</button></div>`:''; })()}
   ${(()=>{ const g={}; const add=(k,nome,l)=>{ g[k]=g[k]||{nome, ent:0, sai:0}; g[k][l.tipo==='entrada'?'ent':'sai']+=num(l.valor); };
-    c.linhas.forEach(l=>{ const v=vincDe(l);
+    c.linhas.filter(l=>!l.info).forEach(l=>{ const v=vincDe(l);
       (v.animais||[]).forEach(a=>add('1:'+nomeAnimal(a), animalTag(a), l));
       if(v.parceiroId) add('2:'+parc(v.parceiroId).nome, esc(parc(v.parceiroId).nome), l);
       if(v.colabId) add('4:'+colab(v.colabId).nome, esc(colab(v.colabId).nome), l);
@@ -1456,7 +1461,7 @@ R.caixa = () => {
     const ks=Object.keys(g).sort(); if(!ks.length) return '';
     return `<div class="panel"><h2>Por vaca, parceiro, funcionário ou referência</h2><p class="sub">Lançamentos do mês ligados a uma vaca (inclui remédios), a um parceiro (inclui repasses), a um funcionário (salário, extras, comissões e vales) ou a outra referência.</p><div class="tw"><table><thead><tr><th>Referente a</th><th class="n hide-m">Entradas</th><th class="n hide-m">Saídas</th><th class="n">Resultado</th></tr></thead><tbody>
       ${ks.map(k=>{ const x=g[k], res=r2(x.ent-x.sai); return `<tr><td>${x.nome}</td><td class="n money pos hide-m">${x.ent?brl(x.ent):'—'}</td><td class="n money neg hide-m">${x.sai?brl(x.sai):'—'}</td><td class="n money ${res<0?'neg':''}"><b>${brl(res)}</b></td></tr>`; }).join('')}</tbody></table></div></div>`; })()}
-  <div class="ajuda" style="margin-top:10px">Entram sozinhos: o leite recebido e os repasses aos parceiros (nas datas da folha do leite), os adiantamentos, os remédios com valor e os pagamentos dos funcionários (salário, extras, comissões e vales) e os empréstimos (o dinheiro emprestado e o que for devolvido em dinheiro).</div>
+  <div class="ajuda" style="margin-top:10px">Entram sozinhos: o leite recebido e os repasses aos parceiros (nas datas da folha do leite), os adiantamentos, os remédios com valor e os pagamentos dos funcionários (salário, extras, comissões e vales) e os empréstimos (o dinheiro emprestado e o que for devolvido em dinheiro). Contas pagas por quem pegou empréstimo aparecem em cinza, só para conferência: não mudam o saldo.</div>
   ${C_manual(ym)?`<div class="tools" style="margin-top:12px"><button class="btn sm sec" onclick="copiarCaixa()">Copiar as contas deste mês para ${MESES[+somaMes(ym,1).slice(5)-1]}</button></div>`:''}`;
 };
 /* Vínculo opcional do lançamento do caixa: caminhão, motorista e/ou outra referência (aceita o formato antigo). */
@@ -1503,6 +1508,7 @@ function formCaixa(id){
     </div>
     <label class="toggle"><input type="checkbox" name="pago" ${l.pago?'checked':''}> Já foi pago / recebido</label>
     <div class="ajuda">Pode lançar contas de meses passados: o lançamento vai para o mês da data escolhida.</div>
+    ${id?'':`<div class="ajuda">Alguém pegou dinheiro emprestado da roça? <button type="button" class="link" onclick="fecharModal();formEmprestimo()">Lançar como empréstimo</button> (aí dá para acompanhar o que falta pagar).</div>`}
     ${campoAnexos(l.anexos)}`,
     extra:id?`<button type="button" class="btn danger" style="margin-right:auto" onclick="apagarCaixa('${id}')">${I.lixo}Apagar</button>`:'',
     aoConfirmar:async f=>{
@@ -1621,10 +1627,10 @@ R.emprestimos = () => {
   ${abertos.map(card).join('')}
   ${quit.length?`<h2 style="margin:18px 0 8px">Quitados</h2>${quit.map(card).join('')}`:''}`
   :`<div class="panel"><div class="vazio">Nenhum empréstimo lançado.<br><button class="btn" onclick="formEmprestimo()">Lançar um empréstimo</button></div></div>`}
-  <div class="ajuda" style="margin-top:10px">O empréstimo sai do fluxo de caixa no dia em que foi pego. Conta paga pela pessoa só abate a dívida (o dinheiro não passou pela conta da roça). Devolução em dinheiro abate a dívida e entra no caixa.</div>`;
+  <div class="ajuda" style="margin-top:10px">O empréstimo sai do fluxo de caixa no dia em que foi pego. Conta paga pela pessoa abate a dívida e aparece no fluxo em cinza, sem mudar o saldo (o dinheiro não passou pela conta da roça). Devolução em dinheiro abate a dívida e entra no caixa.</div>`;
 };
 function formEmprestimo(id){
-  const e=id?cad.emprestimos.find(x=>x.id===id):{pessoa:'', data:hoje(), valor:0, desc:'', caixa:true};
+  const e=id?cad.emprestimos.find(x=>x.id===id):{pessoa:'', data:pag==='caixa'&&!noMes(hoje(),V.mes)?V.mes+'-01':hoje(), valor:0, desc:'', caixa:true};
   if(!e) return;
   const nomes=[...new Set(cad.emprestimos.map(x=>x.pessoa))];
   abrirModal({titulo:id?'Editar empréstimo':'Novo empréstimo', desc:'Quem pegou dinheiro da roça, quanto e quando.',
@@ -1644,7 +1650,9 @@ function formEmprestimo(id){
       try{ o.anexos=await salvarAnexos('emprestimo'); }catch(err){ return false; }
       if(id){ const alvo=cad.emprestimos.find(x=>x.id===id); if(!alvo){ toast('Este empréstimo foi apagado.',true); return; } Object.assign(alvo,o); }
       else cad.emprestimos.push({id:uid(), criado:Date.now(), ...o});
-      salvar(); toast(id?'Empréstimo atualizado':'Empréstimo lançado');
+      salvar();
+      if(pag==='caixa'&&!noMes(o.data,V.mes)){ V.mes=o.data.slice(0,7); render(); toast('Empréstimo lançado em '+mesNome(V.mes)); }
+      else toast(id?'Empréstimo atualizado':(o.caixa?'Empréstimo lançado e saindo do caixa':'Empréstimo lançado'));
     }});
 }
 function apagarEmprestimo(id){
@@ -1688,7 +1696,7 @@ function formPagEmp(id, empPadrao){
 /* quanto falta sem contar o pagamento que está sendo editado */
 function faltaSemEmp(e, pagId){ const p=pagId&&cad.pagEmp.find(x=>x.id===pagId); return r2(calcEmp(e).falta+(p&&p.empId===e.id?num(p.valor):0)); }
 function mostrarFaltaEmp(){ const f=$('mform'), el=$('faltaEmp'); if(!f||!el) return; const e=cad.emprestimos.find(x=>x.id===f.emp.value);
-  el.innerHTML=e?`Falta pagar de ${esc(e.pessoa)}${f.dataset.pag?' (sem contar este pagamento)':''}: <b>${brl(faltaSemEmp(e,f.dataset.pag))}</b>. Conta paga por ela não mexe no caixa; dinheiro devolvido entra no caixa.`:''; }
+  el.innerHTML=e?`Falta pagar de ${esc(e.pessoa)}${f.dataset.pag?' (sem contar este pagamento)':''}: <b>${brl(faltaSemEmp(e,f.dataset.pag))}</b>. Conta paga por ela aparece no fluxo de caixa em cinza, sem mudar o saldo; dinheiro devolvido entra no caixa.`:''; }
 function apagarPagEmp(id){
   const p=cad.pagEmp.find(x=>x.id===id); if(!p) return;
   confirmar('Apagar este pagamento?', `${brl(p.valor)} em ${br(p.data)}. Volta a fazer parte da dívida.`, 'Apagar', ()=>{ apagarAnexosDe(p.anexos); cad.pagEmp=cad.pagEmp.filter(x=>x.id!==id); salvar(); toast('Pagamento apagado'); });
