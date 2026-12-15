@@ -92,6 +92,15 @@ main{margin-left:var(--side);padding:32px 40px 80px;max-width:calc(1180px + var(
 .faixa .l{font-size:13px;color:var(--ink2);font-weight:600}
 .faixa .v{font-size:28px;margin-top:4px}
 .faixa .s{font-size:12px;color:var(--ink3)}
+.faixa.f3{grid-template-columns:repeat(3,1fr)}
+.saldos2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
+.saldos2 .sd{background:var(--surface);border:1px solid var(--line);border-left:4px solid #1f7a5c;border-radius:var(--r-l);padding:16px 20px}
+.saldos2 .sd.fim{border-left-color:#2b5f8a}
+.saldos2 .sd.neg{border-left-color:var(--wine)}
+.saldos2 .l{font-size:13px;color:var(--ink2);font-weight:700}
+.saldos2 .v{font-size:32px;margin-top:2px}
+.saldos2 .sd.neg .v{color:var(--wine)}
+.saldos2 .s{font-size:12px;color:var(--ink3)}
 
 /* Tabelas */
 .tw{overflow-x:auto}
@@ -219,6 +228,10 @@ body.resgate #nav,body.resgate #tabbar{display:none}
   .faixa>div:nth-child(3){border-left:0}
   .faixa>div:nth-child(n+3){border-top:1px solid var(--line)}
   .faixa .v{font-size:22px}
+  .saldos2{grid-template-columns:1fr;gap:8px}
+  .saldos2 .v{font-size:26px}
+  .faixa.f3{grid-template-columns:1fr 1fr}
+  .faixa.f3>div:nth-child(3){grid-column:1/-1;border-left:0}
   .grid2{grid-template-columns:1fr}
   #tabbar{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom));z-index:30}
   #tabbar button{background:none;border:0;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;font-weight:600;color:var(--ink3);padding:6px 0;cursor:pointer}
@@ -1422,7 +1435,10 @@ function caixaMes(ym){
   const linhas=todas.map(l=>{ if(l.info) return {...l, saldo}; saldo=r2(saldo+(l.tipo==='entrada'?1:-1)*num(l.valor)); if(menor===null||saldo<menor.saldo) menor={saldo,data:l.data}; return {...l, saldo}; });
   const ent=r2(soma(ls.filter(l=>l.tipo==='entrada'),l=>l.valor)), sai=r2(soma(ls.filter(l=>l.tipo!=='entrada'),l=>l.valor));
   const aPagar=r2(soma(ls.filter(l=>l.tipo!=='entrada'&&!l.pago),l=>l.valor));
-  return {temInicio:ini!==undefined&&ini!==null&&ini!=='', inicio:num(ini), linhas, ent, sai, aPagar, fim:r2(num(ini)+ent-sai), menor};
+  const aReceber=r2(soma(ls.filter(l=>l.tipo==='entrada'&&!l.pago),l=>l.valor));
+  // "Tenho agora": começo do mês + o que já foi recebido − o que já foi pago (linhas marcadas como pagas/recebidas)
+  const atual=r2(num(ini)+(ent-aReceber)-(sai-aPagar));
+  return {temInicio:ini!==undefined&&ini!==null&&ini!=='', inicio:num(ini), linhas, ent, sai, aPagar, aReceber, atual, fim:r2(num(ini)+ent-sai), menor};
 }
 R.caixa = () => {
   const ym=V.mes, c=caixaMes(ym), ant=somaMes(ym,-1), cAnt=caixaMes(ant);
@@ -1433,11 +1449,16 @@ R.caixa = () => {
     <div class="tools">${seletorMes()}<button class="btn" onclick="formCaixa()">${I.lancar}Novo lançamento</button><button class="btn sec" onclick="formEmprestimo()">${I.lancar}Empréstimo</button>${cad.emprestimos.some(e=>!calcEmp(e).quitado)?`<button class="btn sec" onclick="formPagEmp()">${I.lancar}Pagamento de empréstimo</button>`:''}</div></div>
   ${!c.temInicio?`<div class="aviso info"><div><b>Informe o saldo do começo do mês</b>Quanto tinha na conta no dia 1º de ${mesNome(ym)}. <button class="link" onclick="formSaldo()">Informar saldo inicial</button>${podePuxar?` · <button class="link" onclick="usarSaldoAnterior()">Usar o saldo final de ${MESES[+ant.slice(5)-1]} (${brl(cAnt.fim)})</button>`:''}</div></div>`:''}
   ${falta?`<div class="aviso" style="background:var(--winebg);color:#6d1d27"><div><b>Vai faltar dinheiro em ${br(c.menor.data)}</b>O saldo chega a ${brl(c.menor.saldo)}. É preciso ter mais ${brl(-c.menor.saldo)} na conta até esse dia.</div></div>`:''}
-  <div class="faixa">
+  <div class="saldos2">
+    <div class="sd ${c.atual<0?'neg':''}" id="cxAgora"><div class="l">${ym===mesAtual()?'Tenho agora':ym<mesAtual()?'Fiquei com (pelo que foi pago)':'Com o que já está pago'}</div><div class="v money">${brl(c.atual)}</div>
+      <div class="s">Começo do mês + o que já foi recebido − o que já foi pago (linhas marcadas como pagas).</div></div>
+    <div class="sd fim ${c.fim<0?'neg':''}" id="cxFim"><div class="l">Termina o mês com</div><div class="v money">${brl(c.fim)}</div>
+      <div class="s">${c.aPagar?`falta pagar ${brl(c.aPagar)}`:'nada a pagar'}${c.aReceber?` · falta receber ${brl(c.aReceber)}`:''}${c.menor&&c.menor.saldo<c.fim?` · menor saldo ${brl(c.menor.saldo)} em ${brCurto(c.menor.data)}`:''}</div></div>
+  </div>
+  <div class="faixa f3">
     <div style="cursor:pointer" onclick="formSaldo()"><div class="l">Começou o mês com ${I.editar}</div><div class="v money">${c.temInicio?brl(c.inicio):'<span class="muted">—</span>'}</div><div class="s">toque para mudar</div></div>
-    <div><div class="l">Entradas</div><div class="v money pos">${brl(c.ent)}</div></div>
+    <div><div class="l">Entradas</div><div class="v money pos">${brl(c.ent)}</div><div class="s">${brl(r2(c.ent-c.aReceber))} recebido · ${brl(c.aReceber)} a receber</div></div>
     <div><div class="l">Saídas</div><div class="v money neg">${brl(c.sai)}</div><div class="s">${brl(r2(c.sai-c.aPagar))} pago · ${brl(c.aPagar)} a pagar</div></div>
-    <div><div class="l">Termina o mês com</div><div class="v money ${c.fim<0?'neg':''}">${brl(c.fim)}</div>${c.menor?`<div class="s">menor saldo: ${brl(c.menor.saldo)} em ${brCurto(c.menor.data)}</div>`:''}</div>
   </div>
   <div class="panel">${c.linhas.length?`<div class="tw"><table><thead><tr><th>Dia</th><th>Descrição</th><th class="n hide-m">Valor</th><th class="n">Saldo</th><th class="hide-m">Pago</th><th class="hide-m"></th></tr></thead><tbody>
     <tr><td class="muted">01/${ym.slice(5)}</td><td class="muted">Começo do mês</td><td class="hide-m"></td><td class="n money">${brl(c.inicio)}</td><td class="hide-m"></td><td class="hide-m"></td></tr>
